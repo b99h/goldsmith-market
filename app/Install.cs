@@ -1,0 +1,473 @@
+// Goldsmith Helper: installing, updating and removing the app for the current
+// Windows user. No admin rights needed; everything lives under the user's profile.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Microsoft.Win32;
+
+namespace GoldsmithHelper
+{
+    // Names shared by the running app and the installer, so one can ask the other to show or quit.
+    public static class Signals
+    {
+        public const string Mutex = "Local\\GoldsmithHelper.Running";
+        public const string Show = "Local\\GoldsmithHelper.Show";
+        public const string Quit = "Local\\GoldsmithHelper.Quit";
+
+        public static bool Raise(string name)
+        {
+            try
+            {
+                using (var e = EventWaitHandle.OpenExisting(name)) { e.Set(); return true; }
+            }
+            catch { return false; }
+        }
+
+        public static bool IsRunning()
+        {
+            try
+            {
+                using (var m = System.Threading.Mutex.OpenExisting(Mutex)) return true;
+            }
+            catch { return false; }
+        }
+
+        // Asks the running app to close and waits for it, up to the given time.
+        public static bool StopRunning(int ms)
+        {
+            if (!IsRunning()) return true;
+            Raise(Quit);
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < ms)
+            {
+                if (!IsRunning()) return true;
+                Thread.Sleep(200);
+            }
+            return !IsRunning();
+        }
+    }
+
+    public static class Installer
+    {
+        const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\GoldsmithHelper";
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string RunName = "Goldsmith Helper";
+
+        public static string StartMenuShortcut
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppInfo.Name + ".lnk"); }
+        }
+
+        public static string RunningExe { get { return Assembly.GetExecutingAssembly().Location; } }
+
+        public static bool IsInstalledCopy
+        {
+            get { return string.Equals(Path.GetFullPath(RunningExe), Path.GetFullPath(Paths.InstalledExe), StringComparison.OrdinalIgnoreCase); }
+        }
+
+        public static bool IsInstalled { get { return File.Exists(Paths.InstalledExe); } }
+
+        // Points Paths.InstallDir at the folder recorded at install time, if it still holds the app.
+        public static void UseRegisteredLocation()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey))
+                {
+                    string dir = k == null ? null : k.GetValue("InstallLocation") as string;
+                    if (!string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, "GoldsmithHelper.exe"))) Paths.InstallDir = dir;
+                }
+            }
+            catch { }
+        }
+
+        // Turns the folder a player picked into the install folder: always its own
+        // "Goldsmith Helper" folder, so uninstall never touches anything else that's there.
+        public static string ChooseFolder(string picked)
+        {
+            string p = (picked ?? "").Trim().Trim('"');
+            if (p == "") throw new HelperException("Choose a folder to install to.");
+            if (!Path.IsPathRooted(p)) throw new HelperException("Use a full folder path, for example " + Paths.DefaultInstallDir + ".");
+            p = Path.GetFullPath(p).TrimEnd('\\', '/');
+            if (p.Length <= 3) p = p + "\\";
+            if (!string.Equals(Path.GetFileName(p), "Goldsmith Helper", StringComparison.OrdinalIgnoreCase)) p = Path.Combine(p, "Goldsmith Helper");
+            return p;
+        }
+
+        // Checks Windows lets this account write there (Program Files needs admin rights, which setup doesn't ask for).
+        public static void CheckWritable(string dir)
+        {
+            bool made = !Directory.Exists(dir);
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".write-test");
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw new HelperException("Windows needs admin rights to install in " + dir + ". Pick a folder in your user folder or on another drive, for example " + Paths.DefaultInstallDir + ".");
+            }
+            catch (IOException ex)
+            {
+                throw new HelperException("Can't install in " + dir + ": " + ex.Message);
+            }
+            finally
+            {
+                try { if (made && Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length == 0 && !IsInstalled) Directory.Delete(dir); } catch { }
+            }
+        }
+
+        // True when the installed exe is byte for byte this one, so a fixed build with the same
+        // version number is still offered as an update instead of "already installed".
+        public static bool IsSameBuild
+        {
+            get
+            {
+                try
+                {
+                    byte[] a = File.ReadAllBytes(RunningExe), b = File.ReadAllBytes(Paths.InstalledExe);
+                    if (a.Length != b.Length) return false;
+                    for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+                    return true;
+                }
+                catch { return false; }
+            }
+        }
+
+        public static string InstalledVersion
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey))
+                        return k == null ? null : k.GetValue("DisplayVersion") as string;
+                }
+                catch { return null; }
+            }
+        }
+
+        // Copies this exe into place, adds the Start menu entry and the Installed apps entry.
+        public static void Install(bool startWithWindows)
+        {
+            if (!Signals.StopRunning(8000)) throw new HelperException("Goldsmith Helper is still running. Right click its tray icon, choose Exit, then try again.");
+            Directory.CreateDirectory(Paths.InstallDir);
+            string tmp = Paths.InstalledExe + ".new";
+            File.Copy(RunningExe, tmp, true);
+            for (int i = 0; ; i++)
+            {
+                try
+                {
+                    if (File.Exists(Paths.InstalledExe)) File.Delete(Paths.InstalledExe);
+                    File.Move(tmp, Paths.InstalledExe);
+                    break;
+                }
+                catch (IOException)
+                {
+                    if (i >= 20) throw new HelperException("Couldn't replace the installed copy because it's still in use. Close Goldsmith Helper and try again.");
+                    Thread.Sleep(250);
+                }
+            }
+            Unblock(Paths.InstalledExe);
+            try { MakeShortcut(StartMenuShortcut, Paths.InstalledExe, "", "Prices and sales estimates for the Goldsmith addon"); }
+            catch (Exception ex) { Log.Write("Couldn't add the Start menu shortcut: " + ex.Message); }
+            WriteUninstallEntry();
+            SetStartWithWindows(startWithWindows);
+            Log.Write("Installed " + AppInfo.Name + " " + AppInfo.Version + " to " + Paths.InstallDir);
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool DeleteFile(string name);
+
+        // The downloaded file carries Windows' "came from the internet" mark, and copying keeps
+        // it. The installed copy drops it so Windows doesn't warn again at every sign in.
+        static void Unblock(string path)
+        {
+            try { if (Environment.OSVersion.Platform == PlatformID.Win32NT) DeleteFile(path + ":Zone.Identifier"); } catch { }
+        }
+
+        static void WriteUninstallEntry()
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
+            {
+                k.SetValue("DisplayName", AppInfo.Name);
+                k.SetValue("DisplayVersion", AppInfo.Version);
+                k.SetValue("Publisher", "Goldsmith");
+                k.SetValue("DisplayIcon", Paths.InstalledExe + ",0");
+                k.SetValue("InstallLocation", Paths.InstallDir);
+                k.SetValue("UninstallString", "\"" + Paths.InstalledExe + "\" --uninstall");
+                k.SetValue("QuietUninstallString", "\"" + Paths.InstalledExe + "\" --uninstall --quiet");
+                k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+                try { k.SetValue("EstimatedSize", (int)Math.Max(1, new FileInfo(Paths.InstalledExe).Length / 1024), RegistryValueKind.DWord); } catch { }
+            }
+        }
+
+        public static bool StartsWithWindows
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+                        return k != null && k.GetValue(RunName) != null;
+                }
+                catch { return false; }
+            }
+        }
+
+        public static void SetStartWithWindows(bool on)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (on) k.SetValue(RunName, "\"" + Paths.InstalledExe + "\" --background");
+                    else if (k.GetValue(RunName) != null) k.DeleteValue(RunName);
+                }
+            }
+            catch (Exception ex) { Log.Write("Couldn't change the start with Windows setting: " + ex.Message); }
+        }
+
+        // Removes the app. The saved settings, keys and history go too when asked.
+        public static void Uninstall(bool removeData, bool removeMarketAddon)
+        {
+            string addOns = "";
+            try { addOns = new Config().AddOns; } catch { }
+            SetStartWithWindows(false);
+            try { if (File.Exists(StartMenuShortcut)) File.Delete(StartMenuShortcut); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey); } catch { }
+            if (removeMarketAddon) Game.RemoveMarketAddon(addOns);
+            if (removeData)
+            {
+                try { if (Directory.Exists(Paths.DataRoot)) Directory.Delete(Paths.DataRoot, true); } catch { }
+            }
+            else Log.Write("Uninstalled. Settings and price history were kept in " + Paths.DataRoot);
+            DeleteInstallFolderAfterExit();
+        }
+
+        // A running exe can't delete itself, so a hidden helper process removes the
+        // folder a few seconds after this one closes.
+        static void DeleteInstallFolderAfterExit()
+        {
+            if (!Directory.Exists(Paths.InstallDir)) return;
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                    // Only the app's own file goes, then the folder if that left it empty, so nothing
+                    // else a player keeps there is touched.
+                    Arguments = "/c ping 127.0.0.1 -n 4 > nul & del /f /q \"" + Paths.InstalledExe + "\" \"" + Paths.InstalledExe + ".new\" & rmdir \"" + Paths.InstallDir + "\"",
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    WorkingDirectory = Path.GetTempPath(),
+                };
+                Process.Start(psi);
+            }
+            catch { }
+        }
+
+        public static void MakeShortcut(string lnk, string target, string args, string description)
+        {
+            Type t = Type.GetTypeFromProgID("WScript.Shell");
+            if (t == null) throw new HelperException("Windows Script Host is not available.");
+            object shell = Activator.CreateInstance(t);
+            object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+            Type st = sc.GetType();
+            st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { target });
+            st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { args });
+            st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Path.GetDirectoryName(target) });
+            st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { description });
+            st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { target + ",0" });
+            st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+        }
+
+        public static void LaunchInstalled(string args)
+        {
+            Process.Start(new ProcessStartInfo { FileName = Paths.InstalledExe, Arguments = args ?? "", UseShellExecute = false, WorkingDirectory = Paths.InstallDir });
+        }
+
+        public static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); } catch { }
+        }
+
+        public static void OpenFolder(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+            }
+            catch { }
+        }
+    }
+
+    // The Goldsmith addon travels inside the helper, so friends get both from one download.
+    public static class BundledAddon
+    {
+        const string ResourceName = "Goldsmith.zip";
+
+        public static bool Available
+        {
+            get { using (var s = Open()) return s != null; }
+        }
+
+        static Stream Open()
+        {
+            return Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName);
+        }
+
+        public static string Version
+        {
+            get
+            {
+                using (var s = Open())
+                {
+                    if (s == null) return null;
+                    using (var z = new ZipArchive(s, ZipArchiveMode.Read))
+                    {
+                        foreach (var e in z.Entries)
+                        {
+                            if (!e.FullName.Replace('\\', '/').EndsWith("Goldsmith/Goldsmith.toc", StringComparison.OrdinalIgnoreCase)) continue;
+                            using (var r = new StreamReader(e.Open()))
+                            {
+                                var m = Regex.Match(r.ReadToEnd(), @"##\s*Version:\s*([^\r\n]+)");
+                                if (m.Success) return m.Groups[1].Value.Trim();
+                            }
+                        }
+                    }
+                }
+                return AppInfo.AddonVersion;
+            }
+        }
+
+        // True when the bundled copy is newer than what's in the game folder (or it's missing).
+        public static bool IsNewerThanInstalled(string addOns)
+        {
+            string have = Game.InstalledGoldsmithVersion(addOns);
+            if (string.IsNullOrEmpty(have)) return true;
+            return CompareVersions(Version, have) > 0;
+        }
+
+        public static int CompareVersions(string a, string b)
+        {
+            var pa = (a ?? "").Split('.');
+            var pb = (b ?? "").Split('.');
+            for (int i = 0; i < Math.Max(pa.Length, pb.Length); i++)
+            {
+                int x = 0, y = 0;
+                if (i < pa.Length) int.TryParse(Regex.Match(pa[i], @"\d+").Value, out x);
+                if (i < pb.Length) int.TryParse(Regex.Match(pb[i], @"\d+").Value, out y);
+                if (x != y) return x.CompareTo(y);
+            }
+            return 0;
+        }
+
+        // Replaces the Goldsmith folder in AddOns with the bundled copy. Saved data lives in
+        // the WTF folder, so nothing of the player's is lost.
+        public static void InstallTo(string addOns)
+        {
+            using (var s = Open())
+            {
+                if (s == null) throw new HelperException("This copy of the helper doesn't include the Goldsmith addon.");
+                using (var z = new ZipArchive(s, ZipArchiveMode.Read))
+                {
+                    string root = Path.GetFullPath(addOns);
+                    string target = Path.Combine(root, "Goldsmith");
+                    string staging = Path.Combine(root, "Goldsmith.installing");
+                    if (Directory.Exists(staging)) Directory.Delete(staging, true);
+                    Directory.CreateDirectory(staging);
+                    foreach (var e in z.Entries)
+                    {
+                        string name = e.FullName.Replace('\\', '/');
+                        if (!name.StartsWith("Goldsmith/", StringComparison.OrdinalIgnoreCase)) continue;
+                        string rel = name.Substring("Goldsmith/".Length);
+                        if (rel == "") continue;
+                        string dest = Path.GetFullPath(Path.Combine(staging, rel.Replace('/', Path.DirectorySeparatorChar)));
+                        if (!dest.StartsWith(staging + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (name.EndsWith("/")) { Directory.CreateDirectory(dest); continue; }
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                        using (var src = e.Open())
+                        using (var dst = File.Create(dest)) src.CopyTo(dst);
+                    }
+                    if (Directory.Exists(target)) Directory.Delete(target, true);
+                    Directory.Move(staging, target);
+                }
+            }
+            Log.Write("Installed the Goldsmith addon " + Version + " to " + addOns);
+        }
+    }
+
+    // Checks a Blizzard key before it's saved, and learns Forever's ruleset and houses.
+    public class KeyCheck
+    {
+        public bool Ok;
+        public bool Rejected;      // Blizzard said no to the key itself
+        public string Message = "";
+        public int Ruleset = 2;
+        public List<House> Houses = GoldsmithHelper.Houses.Default();
+
+        // Checks that the shared feed is up and carries this house.
+        public static KeyCheck Feed(IHttp http, string feedBase, string region, int house)
+        {
+            var r = new KeyCheck();
+            HttpResult idx;
+            try { idx = http.Send("GET", feedBase + "index.json", null, null, null); }
+            catch (Exception ex) { r.Message = "Couldn't reach the shared feed: " + ex.Message; return r; }
+            if (idx.Status != 200) { r.Message = "The shared feed isn't available right now (HTTP " + idx.Status + ")."; return r; }
+            var e = FeedEntry.Find(idx.Body, region, house);
+            if (e == null) { r.Message = "The shared feed doesn't carry " + GoldsmithHelper.Houses.Name(house) + " (" + region.ToUpperInvariant() + ") yet."; return r; }
+            r.Ok = true;
+            r.Message = "The shared feed has your auction house.";
+            return r;
+        }
+
+        public static KeyCheck Run(IHttp http, string region, string id, string secret)
+        {
+            var r = new KeyCheck();
+            var bz = new Blizzard(http);
+            string token;
+            try { token = bz.Token(id, secret); }
+            catch (HelperException ex) { r.Rejected = true; r.Message = ex.Message; return r; }
+            catch (Exception ex) { r.Message = "Couldn't reach Blizzard: " + ex.Message; return r; }
+            try
+            {
+                var idx = bz.Get(token, region, "/data/wow/ruleset/index", null);
+                if (idx.Status != 200)
+                {
+                    r.Ok = true;
+                    r.Message = "The key works, but Blizzard answered HTTP " + idx.Status + " for Forever's auction list. The first update will tell more.";
+                    return r;
+                }
+                var ids = new List<int>();
+                foreach (Match m in Regex.Matches(idx.Body, "\"id\"\\s*:\\s*(\\d+)"))
+                {
+                    int v = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                    if (v < 100 && !ids.Contains(v)) ids.Add(v);
+                }
+                if (ids.Count > 0 && !ids.Contains(2)) r.Ruleset = ids[0];
+                r.Houses = GoldsmithHelper.Houses.FromIndex(idx.Body);
+                r.Ok = true;
+                r.Message = "Key works, and Blizzard has Forever auction data.";
+            }
+            catch (Exception ex)
+            {
+                r.Ok = true;
+                r.Message = "The key works, but checking Forever's auction list failed: " + ex.Message;
+            }
+            return r;
+        }
+    }
+}

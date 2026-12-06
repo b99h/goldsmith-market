@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The feed builder: reads every Forever auction house and writes the shared market feed. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>GoldsmithFeed</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>SYSLIB0014;CS0618</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../app/Core.cs" />
+    <Compile Include="../app/Net.cs" />
+    <Compile Include="../app/FeedBuilder.cs" />
+  </ItemGroup>
+</Project>

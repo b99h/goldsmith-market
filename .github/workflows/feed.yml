@@ -1,0 +1,70 @@
+name: Market feed
+
+# Every 30 minutes: read every World of Warcraft Forever auction house with the
+# repository's Blizzard key and publish one small file per house to the "feed"
+# release. The Goldsmith Helper app downloads its player's house from there.
+on:
+  schedule:
+    - cron: "13,43 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-feed
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGIONS: ${{ vars.FEED_REGIONS || 'us' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Make sure the release slots exist
+        run: |
+          gh release view feed >/dev/null 2>&1 || gh release create feed --title "Market feed" --notes "Goldsmith market data for World of Warcraft Forever, refreshed every 30 minutes and read by the Goldsmith Helper app. Built from Blizzard's auction API." --latest=false
+          gh release view feed-state >/dev/null 2>&1 || gh release create feed-state --title "Feed builder state" --notes "Price history the feed builder keeps between runs. Not meant for download." --prerelease --latest=false
+
+      - name: Restore history
+        run: |
+          mkdir -p out
+          if gh release download feed-state --pattern state.tar.gz --dir . 2>/dev/null; then tar -xzf state.tar.gz -C out; fi
+
+      - name: Build the feed
+        env:
+          BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+          BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+        run: dotnet run -c Release --project feed/GoldsmithFeed.csproj -- --out out --regions "$REGIONS"
+
+      - name: Publish what changed
+        run: |
+          shopt -s nullglob
+          files=(out/public/*.tsv.gz)
+          if [ ${#files[@]} -gt 0 ]; then gh release upload feed "${files[@]}" --clobber; fi
+          # The index goes last, so it never points at a file that isn't up yet.
+          if [ -f out/public/index.json ]; then gh release upload feed out/public/index.json --clobber; fi
+
+      - name: Save history
+        run: |
+          tar -czf state.tar.gz -C out state
+          gh release upload feed-state state.tar.gz --clobber
+
+      - name: Keep the schedule alive
+        # GitHub pauses scheduled jobs in public repos after 60 days without a commit.
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 45 * 24 * 3600 )) ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Keep the market feed schedule running"
+            git push
+          fi

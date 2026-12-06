@@ -1,0 +1,44 @@
+# Goldsmith market feed
+
+Shared auction data for the Goldsmith addon in World of Warcraft Forever.
+
+A scheduled GitHub job reads every Forever auction house from Blizzard's official API about twice an hour and publishes one small file per house. The Goldsmith Helper app downloads its player's house from here, so players don't need a Blizzard API key of their own.
+
+## What gets published
+
+Files go to the [`feed` release](../../releases/tag/feed):
+
+- `index.json` lists every house with its region, id, name, snapshot time and file name.
+- `<region>-<house>.tsv.gz` holds one house: current price, median, quantity, sales estimate and 14 days of daily medians for each item. Suffix versions of gear get their own rows.
+
+Price history the builder keeps between runs is stored in the `feed-state` release, so the repository itself never grows.
+
+## One time setup (repository owner)
+
+1. Make the repository public. Settings, General, Danger Zone, Change visibility. The app downloads the feed without signing in, which only works for a public repository.
+2. Make a Blizzard API client at https://develop.battle.net/access/clients (Create Client, any name, leave the redirect box empty).
+3. In this repository go to Settings, Secrets and variables, Actions, and add two repository secrets:
+   - `BLIZZARD_CLIENT_ID`
+   - `BLIZZARD_CLIENT_SECRET`
+
+   Paste them only there. GitHub keeps them encrypted and hides them from the job's logs.
+4. Optional: to cover Europe too, add a repository variable (same page, Variables tab) named `FEED_REGIONS` with the value `us,eu`. Without it the feed covers US only.
+5. Go to Actions, choose Market feed, and press Run workflow. When it finishes, the `feed` release has `index.json` and one file per house. After that it runs by itself.
+
+## Notes
+
+- GitHub's schedule is best effort. Runs can start several minutes late, and are sometimes skipped when GitHub is busy. Blizzard only refreshes auction data about once an hour anyway.
+- GitHub pauses scheduled jobs in a public repository after 60 days without a commit. The job makes an empty commit every 45 days to stay on.
+- Houses Blizzard hasn't changed since the last run are skipped, so most runs publish little.
+
+## Building and testing
+
+`feed/` is a .NET 8 console project that compiles the shared engine in `app/`:
+
+```
+BLIZZARD_CLIENT_ID=... BLIZZARD_CLIENT_SECRET=... dotnet run --project feed/GoldsmithFeed.csproj -- --out out --regions us
+```
+
+`app/` also holds the source of the Goldsmith Helper Windows app.
+
+Auction data comes from Blizzard Entertainment's public API. Goldsmith is a free fan project, isn't made or endorsed by Blizzard, and the feed is never sold.
