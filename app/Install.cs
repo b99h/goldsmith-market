@@ -316,12 +316,12 @@ namespace GoldsmithHelper
         }
     }
 
-    // Keeps the helper current: reads latest.txt from the "helper" release on GitHub, downloads a
+    // Keeps the helper current: reads updates/latest.txt in the GitHub repo, downloads a
     // newer setup, checks its size and SHA-256, then runs it with --update. The new helper carries
     // the newest Goldsmith and puts it in the game folder on its next market update.
     public class SelfUpdate
     {
-        public const string ReleaseBase = "https://github.com/b99h/goldsmith-market/releases/download/helper/";
+        public const string ReleaseBase = "https://raw.githubusercontent.com/b99h/goldsmith-market/main/updates/";
         public string Version = "", File = "", Sha256 = "", Addon = "";
         public long Size;
 
