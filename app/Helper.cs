@@ -273,6 +273,7 @@ namespace GoldsmithHelper
         public bool Changed;
         public string Text = "";
         public List<string> Alerts = new List<string>();
+        public string AddonUpdated;
     }
 
     // One update: download, process, write Data.lua, back up, fill history.
@@ -283,10 +284,20 @@ namespace GoldsmithHelper
 
         public UpdateSummary Run(Config cfg)
         {
-            var sum = new UpdateSummary();
             if (!cfg.IsSetUp) throw new HelperException("Not set up yet. Open Goldsmith Helper settings.");
             if (!Directory.Exists(cfg.AddOns)) throw new HelperException("The AddOns folder in settings no longer exists: " + cfg.AddOns);
-            if (cfg.UsesFeed) return RunFeed(cfg);
+            // A newer helper carries a newer Goldsmith: put it in the game folder on its own.
+            string addon = null;
+            try { addon = BundledAddon.UpdateIfOlder(cfg.AddOns); }
+            catch (Exception ex) { Log.Write("Couldn't update the Goldsmith addon yet, will try again next update: " + ex.Message); }
+            var result = cfg.UsesFeed ? RunFeed(cfg) : RunOwn(cfg);
+            if (addon != null) { result.AddonUpdated = addon; result.Changed = true; }
+            return result;
+        }
+
+        UpdateSummary RunOwn(Config cfg)
+        {
+            var sum = new UpdateSummary();
             var state = new Store(Paths.State);
             var engine = new Engine(Path.Combine(Paths.Houses, cfg.House.ToString(CultureInfo.InvariantCulture)));
             engine.DealDrop = cfg.DealDrop;

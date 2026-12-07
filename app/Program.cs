@@ -3,6 +3,7 @@
 //   Opened from its installed place:         tray app (or bring the running one forward).
 //   --background                             tray app, no window (used at Windows sign in).
 //   --uninstall [--quiet]                    remove it (used by Installed apps).
+//   --update                                 (downloaded setup) replace the installed copy, then restart it.
 using System;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -14,8 +15,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Goldsmith Helper")]
 [assembly: AssemblyCompany("Goldsmith")]
 [assembly: AssemblyCopyright("Free to share")]
-[assembly: AssemblyVersion("1.0.3.0")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
 [assembly: ComVisible(false)]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2", FrameworkDisplayName = ".NET Framework 4.7.2")]
 
@@ -47,6 +48,12 @@ namespace GoldsmithHelper
                 return 0;
             }
 
+            if (Has(args, "--update") && !Installer.IsInstalledCopy)
+            {
+                SelfUpdate.Apply();
+                return 0;
+            }
+
             if (!Installer.IsInstalledCopy && !Has(args, "--portable"))
             {
                 var f = new InstallForm();
@@ -66,7 +73,7 @@ namespace GoldsmithHelper
                 using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, Signals.Show))
                 using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Signals.Quit))
                 {
-                    Application.Run(new TrayApp(background, show, quit));
+                    Application.Run(new TrayApp(background, show, quit, Has(args, "--updated")));
                 }
                 running.ReleaseMutex();
             }

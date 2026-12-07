@@ -13,8 +13,8 @@ namespace GoldsmithHelper
     public static class AppInfo
     {
         public const string Name = "Goldsmith Helper";
-        public const string Version = "1.0.3";
-        public const string AddonVersion = "0.9.1";
+        public const string Version = "1.0.4";
+        public const string AddonVersion = "0.9.2";
         // Where the shared market feed is published (a GitHub release that the feed job refreshes).
         public const string FeedBase = "https://github.com/b99h/goldsmith-market/releases/download/feed/";
     }

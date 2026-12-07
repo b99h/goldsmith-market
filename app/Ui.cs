@@ -569,13 +569,14 @@ namespace GoldsmithHelper
         SettingsForm settings;
         StatusForm status;
         volatile bool busy;
-        DateTime lastRun = DateTime.MinValue, nextRun;
+        DateTime lastRun = DateTime.MinValue, nextRun, nextUpdateCheck;
+        volatile bool checking;
         string lastText = "", lastError = "";
         readonly RegisteredWaitHandle showWait, quitWait;
 
         public bool Busy { get { return busy; } }
 
-        public TrayApp(bool background, EventWaitHandle showEvent, EventWaitHandle quitEvent)
+        public TrayApp(bool background, EventWaitHandle showEvent, EventWaitHandle quitEvent, bool updated)
         {
             ui = new Control();
             ui.CreateControl();
@@ -586,6 +587,7 @@ namespace GoldsmithHelper
             miPause = new ToolStripMenuItem("Pause updates", null, (s, e) => TogglePause());
             menu.Items.Add(miPause);
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Check for updates", null, (s, e) => CheckForUpdate(true));
             menu.Items.Add("Open log folder", null, (s, e) => Installer.OpenFolder(Paths.DataRoot));
             menu.Items.Add("Exit", null, (s, e) => ExitThread());
             tray = new NotifyIcon { Icon = Look.AppIcon, Text = AppInfo.Name, ContextMenuStrip = menu, Visible = true };
@@ -607,7 +609,51 @@ namespace GoldsmithHelper
                 nextRun = DateTime.Now.AddSeconds(background ? 60 : 5);
                 if (!background) Post(ShowStatus);
             }
+            nextUpdateCheck = DateTime.Now.AddMinutes(2);
             Log.Write(AppInfo.Name + " " + AppInfo.Version + " started.");
+            if (updated) Post(() => Balloon("Goldsmith Helper updated to " + AppInfo.Version, "It puts the newest Goldsmith addon in place on its next market update.", ToolTipIcon.Info));
+        }
+
+        // Looks for a newer helper every 6 hours (and from the tray menu). When one is found it is
+        // downloaded and checked, then the helper hands over to it and closes.
+        public void CheckForUpdate(bool byHand)
+        {
+            if (checking) return;
+            checking = true;
+            nextUpdateCheck = DateTime.Now.AddHours(6);
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string setup = null, err = null, version = null;
+                try
+                {
+                    var u = SelfUpdate.Check(new WebHttp());
+                    if (u != null) { version = u.Version; setup = u.Download(new WebHttp()); }
+                }
+                catch (Exception ex) { err = ex.Message; }
+                Post(() =>
+                {
+                    checking = false;
+                    if (err != null)
+                    {
+                        Log.Write("Update check failed: " + err);
+                        if (byHand) Balloon("Couldn't check for updates", err, ToolTipIcon.Warning);
+                        return;
+                    }
+                    if (setup == null)
+                    {
+                        if (byHand) Balloon("Goldsmith Helper is up to date", "You have the newest version, " + AppInfo.Version + ".", ToolTipIcon.Info);
+                        return;
+                    }
+                    if (busy) { nextUpdateCheck = DateTime.Now.AddMinutes(1); return; }
+                    Log.Write("Updating to " + version + ".");
+                    try { SelfUpdate.Launch(setup); ExitThread(); }
+                    catch (Exception ex)
+                    {
+                        Log.Write("Couldn't start the update: " + ex.Message);
+                        if (byHand) Balloon("Couldn't start the update", ex.Message, ToolTipIcon.Warning);
+                    }
+                });
+            });
         }
 
         void Post(Action a)
@@ -617,6 +663,7 @@ namespace GoldsmithHelper
 
         void Tick()
         {
+            if (!busy && !checking && DateTime.Now >= nextUpdateCheck) { CheckForUpdate(false); return; }
             if (busy || DateTime.Now < nextRun) return;
             var cfg = new Config();
             if (!cfg.IsSetUp || !cfg.Enabled) { nextRun = DateTime.Now.AddMinutes(5); return; }
@@ -661,7 +708,9 @@ namespace GoldsmithHelper
                 lastError = "";
                 lastText = sum.Text;
                 tray.Text = Clip(AppInfo.Name + ": updated " + lastRun.ToString("t", CultureInfo.CurrentCulture));
-                if (sum.Alerts.Count > 0)
+                if (sum.AddonUpdated != null)
+                    Balloon("Goldsmith updated to " + sum.AddonUpdated, "Type /reload in game to load the new version." + (sum.Alerts.Count > 0 ? " Price moves are in the status window." : ""), ToolTipIcon.Info);
+                else if (sum.Alerts.Count > 0)
                 {
                     string body = string.Join("\n", sum.Alerts.GetRange(0, Math.Min(4, sum.Alerts.Count)).ToArray());
                     if (sum.Alerts.Count > 4) body += "\nand " + (sum.Alerts.Count - 4) + " more in the status window.";

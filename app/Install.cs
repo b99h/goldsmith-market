@@ -7,6 +7,8 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
@@ -314,6 +316,94 @@ namespace GoldsmithHelper
         }
     }
 
+    // Keeps the helper current: reads latest.txt from the "helper" release on GitHub, downloads a
+    // newer setup, checks its size and SHA-256, then runs it with --update. The new helper carries
+    // the newest Goldsmith and puts it in the game folder on its next market update.
+    public class SelfUpdate
+    {
+        public const string ReleaseBase = "https://github.com/b99h/goldsmith-market/releases/download/helper/";
+        public string Version = "", File = "", Sha256 = "", Addon = "";
+        public long Size;
+
+        public static SelfUpdate Parse(string text)
+        {
+            var u = new SelfUpdate();
+            foreach (string raw in (text ?? "").Split('\n'))
+            {
+                string line = raw.Trim();
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                string k = line.Substring(0, eq).Trim().ToLowerInvariant(), v = line.Substring(eq + 1).Trim();
+                if (k == "version") u.Version = v;
+                else if (k == "file") u.File = v;
+                else if (k == "sha256") u.Sha256 = v.ToLowerInvariant();
+                else if (k == "addon") u.Addon = v;
+                else if (k == "size") long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out u.Size);
+            }
+            if (!Regex.IsMatch(u.Version, @"^\d+(\.\d+){1,3}$")) return null;
+            if (!Regex.IsMatch(u.File, @"^[A-Za-z0-9._-]+\.exe$")) return null;
+            if (!Regex.IsMatch(u.Sha256, "^[0-9a-f]{64}$") || u.Size <= 0) return null;
+            return u;
+        }
+
+        // The newer version on offer, or null when this one is current.
+        public static SelfUpdate Check(IHttp http)
+        {
+            var r = http.Send("GET", ReleaseBase + "latest.txt", null, null, null);
+            if (r.Status == 404) return null;
+            if (r.Status != 200) throw new HelperException("The update check got an unexpected answer (" + r.Status + ").");
+            var u = Parse(r.Body);
+            if (u == null) throw new HelperException("The update information couldn't be read.");
+            return BundledAddon.CompareVersions(u.Version, AppInfo.Version) > 0 ? u : null;
+        }
+
+        public static string Hash(byte[] data)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var sb = new StringBuilder();
+                foreach (byte b in sha.ComputeHash(data)) sb.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+                return sb.ToString();
+            }
+        }
+
+        // Downloads and checks the setup. Returns where it was saved.
+        public string Download(IHttp http)
+        {
+            var r = http.Send("GET", ReleaseBase + File, null, null, null);
+            if (r.Status != 200) throw new HelperException("The update couldn't be downloaded (" + r.Status + ").");
+            if (r.Raw.Length != Size || Hash(r.Raw) != Sha256) throw new HelperException("The downloaded update didn't match its checksum, so it wasn't used.");
+            string dir = Path.Combine(Paths.DataRoot, "update");
+            Directory.CreateDirectory(dir);
+            foreach (string old in Directory.GetFiles(dir, "*.exe")) { try { System.IO.File.Delete(old); } catch { } }
+            string path = Path.Combine(dir, "Goldsmith Helper Setup " + Version + ".exe");
+            System.IO.File.WriteAllBytes(path, r.Raw);
+            return path;
+        }
+
+        public static void Launch(string setup)
+        {
+            Process.Start(new ProcessStartInfo { FileName = setup, Arguments = "--update", UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(setup) });
+        }
+
+        // Runs inside the downloaded setup: replace the installed copy, then start it again.
+        public static void Apply()
+        {
+            try
+            {
+                Thread.Sleep(1500);
+                Installer.Install(Installer.StartsWithWindows);
+                Log.Write("Updated " + AppInfo.Name + " to " + AppInfo.Version + " by itself.");
+                Installer.LaunchInstalled("--background --updated");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Self update to " + AppInfo.Version + " failed: " + ex.Message);
+                try { if (System.IO.File.Exists(Paths.InstalledExe)) Installer.LaunchInstalled("--background"); } catch { }
+            }
+        }
+    }
+
     // The Goldsmith addon travels inside the helper, so friends get both from one download.
     public static class BundledAddon
     {
@@ -351,6 +441,18 @@ namespace GoldsmithHelper
                 }
                 return AppInfo.AddonVersion;
             }
+        }
+
+        // Updates Goldsmith when the game folder has an older copy. Returns the new version, or null
+        // when nothing changed. A folder without Goldsmith is left alone: the player chose not to install it.
+        public static string UpdateIfOlder(string addOns)
+        {
+            if (!Available) return null;
+            string have = Game.InstalledGoldsmithVersion(addOns);
+            if (string.IsNullOrEmpty(have) || CompareVersions(Version, have) <= 0) return null;
+            InstallTo(addOns);
+            Log.Write("Updated the Goldsmith addon from " + have + " to " + Version + ".");
+            return Version;
         }
 
         // True when the bundled copy is newer than what's in the game folder (or it's missing).
@@ -402,8 +504,16 @@ namespace GoldsmithHelper
                         using (var src = e.Open())
                         using (var dst = File.Create(dest)) src.CopyTo(dst);
                     }
-                    if (Directory.Exists(target)) Directory.Delete(target, true);
+                    // Move the old copy aside first, so a locked file leaves it whole instead of half deleted.
+                    string old = Path.Combine(root, "Goldsmith.old");
+                    if (Directory.Exists(old)) Directory.Delete(old, true);
+                    if (Directory.Exists(target))
+                    {
+                        try { Directory.Move(target, old); }
+                        catch { Directory.Delete(staging, true); throw; }
+                    }
                     Directory.Move(staging, target);
+                    try { if (Directory.Exists(old)) Directory.Delete(old, true); } catch { }
                 }
             }
             Log.Write("Installed the Goldsmith addon " + Version + " to " + addOns);
