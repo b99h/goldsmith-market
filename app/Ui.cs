@@ -587,7 +587,6 @@ namespace GoldsmithHelper
             miPause = new ToolStripMenuItem("Pause updates", null, (s, e) => TogglePause());
             menu.Items.Add(miPause);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Check for updates", null, (s, e) => CheckForUpdate(true));
             menu.Items.Add("Open log folder", null, (s, e) => Installer.OpenFolder(Paths.DataRoot));
             menu.Items.Add("Exit", null, (s, e) => ExitThread());
             tray = new NotifyIcon { Icon = Look.AppIcon, Text = AppInfo.Name, ContextMenuStrip = menu, Visible = true };
@@ -616,11 +615,13 @@ namespace GoldsmithHelper
 
         // Looks for a newer helper every 6 hours (and from the tray menu). When one is found it is
         // downloaded and checked, then the helper hands over to it and closes.
-        public void CheckForUpdate(bool byHand)
+        // thenRun: what to do when no newer helper is found (Update now runs the market update).
+        public void CheckForUpdate(bool byHand, Action thenRun = null)
         {
             if (checking) return;
             checking = true;
             nextUpdateCheck = DateTime.Now.AddHours(6);
+            if (byHand) tray.Text = AppInfo.Name + ": checking for updates...";
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 string setup = null, err = null, version = null;
@@ -636,12 +637,15 @@ namespace GoldsmithHelper
                     if (err != null)
                     {
                         Log.Write("Update check failed: " + err);
-                        if (byHand) Balloon("Couldn't check for updates", err, ToolTipIcon.Warning);
+                        if (thenRun != null) thenRun();
+                        else if (byHand) Balloon("Couldn't check for updates", err, ToolTipIcon.Warning);
                         return;
                     }
                     if (setup == null)
                     {
-                        if (byHand) Balloon("Goldsmith Helper is up to date", "You have the newest version, " + AppInfo.Version + ".", ToolTipIcon.Info);
+                        if (byHand) Log.Write("Goldsmith Helper " + AppInfo.Version + " is the newest version.");
+                        if (thenRun != null) thenRun();
+                        else if (byHand) Balloon("Goldsmith Helper is up to date", "You have the newest version, " + AppInfo.Version + ".", ToolTipIcon.Info);
                         return;
                     }
                     if (busy) { nextUpdateCheck = DateTime.Now.AddMinutes(1); return; }
@@ -670,7 +674,15 @@ namespace GoldsmithHelper
             UpdateNow(false);
         }
 
+        // Update now does both: a newer helper first (it runs the market update itself after
+        // restarting), otherwise the market update.
         public void UpdateNow(bool byHand)
+        {
+            if (byHand) { if (!busy && !checking) CheckForUpdate(true, () => RunMarketUpdate(true)); return; }
+            RunMarketUpdate(false);
+        }
+
+        void RunMarketUpdate(bool byHand)
         {
             if (busy) return;
             var cfg = new Config();
