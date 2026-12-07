@@ -1,5 +1,5 @@
-version=1.0.7
-addon=0.9.4
+version=1.0.8
+addon=0.9.5
 file=GoldsmithHelperSetup.exe
-size=233984
-sha256=f4550965ab578d45099889bec8d83966f53a8bb08221bf7968429acd64c743a6
+size=235008
+sha256=8eae8fc264a651d7e0fde6190498e9fba57790c569f977f1c2e312cf6cb934a3
