@@ -731,6 +731,8 @@ namespace GoldsmithHelper
 
             var lines = new List<string>();
             var hist = new List<string>();
+            var medByKey = new Dictionary<string, long[]>();
+            var qtyByKey = new Dictionary<string, double[]>();
             long nowUnix = snapTime;
             foreach (string key in keys.Keys)
             {
@@ -769,6 +771,8 @@ namespace GoldsmithHelper
                 }
                 int days = ownDays + umDays;
                 if (days == 0) continue;
+                medByKey[key] = med;
+                qtyByKey[key] = qty;
                 long m3 = Window(med, 3), m7 = Window(med, 7), m14 = Window(med, 14), m30 = Window(med, 31);
                 double soldPerDay = hours >= 3 ? soldSum / hours * 24 : -1;
                 double avgQty = 0; int qn = 0;
@@ -792,9 +796,61 @@ namespace GoldsmithHelper
             }
             res.Alerts = CheckAlerts(lines, watchText, Path.Combine(Dir, "alerts.tsv"), nowUnix, DealDrop, SpikeRise);
             res.Written = lines.Count;
-            if (luaPath != null) WriteLua(luaPath, snapTime, houseName, lines, hist);
-            if (FeedPath != null) Feed.Write(FeedPath, snapTime, houseName, lines, hist);
+            var sfx = SuffixTrends(medByKey, qtyByKey);
+            if (luaPath != null) WriteLua(luaPath, snapTime, houseName, lines, hist, sfx);
+            if (FeedPath != null) Feed.Write(FeedPath, snapTime, houseName, lines, hist, sfx);
             return res;
+        }
+
+        public const int TrendDays = 14;
+
+        // One row per suffix bonus ID: for each of the last 14 days, oldest first, the median of
+        // (suffixed price / plain item price) in thousandths and the total listed, as "ratio:qty".
+        // A day with no pair of prices is left empty.
+        public static List<string> SuffixTrends(Dictionary<string, long[]> med, Dictionary<string, double[]> qty)
+        {
+            var ratios = new Dictionary<string, List<long>[]>();
+            var listed = new Dictionary<string, double[]>();
+            foreach (var kv in med)
+            {
+                string key = kv.Key;
+                int colon = key.IndexOf(':');
+                if (colon <= 0) continue;
+                string bonus = key.Substring(colon + 1);
+                long[] baseMed;
+                med.TryGetValue(key.Substring(0, colon), out baseMed);
+                List<long>[] r;
+                if (!ratios.TryGetValue(bonus, out r)) { r = new List<long>[TrendDays]; ratios[bonus] = r; listed[bonus] = new double[TrendDays]; }
+                double[] q = qty[key];
+                for (int i = 0; i < TrendDays && i < kv.Value.Length; i++)
+                {
+                    if (kv.Value[i] <= 0) continue;
+                    listed[bonus][i] += q[i];
+                    if (baseMed == null || baseMed[i] <= 0) continue;
+                    if (r[i] == null) r[i] = new List<long>();
+                    r[i].Add((long)Math.Round(1000.0 * kv.Value[i] / baseMed[i]));
+                }
+            }
+            var rows = new List<string>();
+            foreach (var kv in ratios)
+            {
+                var sb = new StringBuilder();
+                bool any = false;
+                for (int i = TrendDays - 1; i >= 0; i--)
+                {
+                    var list = kv.Value[i];
+                    double q = listed[kv.Key][i];
+                    if (list != null && list.Count > 0)
+                    {
+                        sb.Append(MedianOf(list)).Append(':').Append(Math.Round(q).ToString(CultureInfo.InvariantCulture));
+                        any = true;
+                    }
+                    if (i > 0) sb.Append(',');
+                }
+                if (any) rows.Add(kv.Key + "\t" + sb.ToString());
+            }
+            rows.Sort(string.CompareOrdinal);
+            return rows;
         }
 
         static long Window(long[] med, int n)
@@ -806,16 +862,27 @@ namespace GoldsmithHelper
 
         // Data.lua: rows go in chunks of functions so no single function holds
         // too many constants for the game's Lua.
-        public static void WriteLua(string path, long snapTime, string houseName, List<string> lines, List<string> hist)
+        public static void WriteLua(string path, long snapTime, string houseName, List<string> lines, List<string> hist, List<string> sfx = null)
         {
             var sb = new StringBuilder();
             sb.Append("-- Written by the Goldsmith Helper. Safe to delete; Goldsmith works without it.\n");
             sb.Append("GoldsmithMarket = { version = 1, t = ").Append(snapTime).Append(", written = ")
               .Append((long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds)
               .Append(", house = ").Append(LuaStr(houseName ?? ""))
-              .Append(", fields = \"min,med,qty,auctions,m3,m7,m14,m30,soldPerDay,days,avgQty\", items = {}, variants = {}, hist = {} }\n");
+              .Append(", fields = \"min,med,qty,auctions,m3,m7,m14,m30,soldPerDay,days,avgQty\", items = {}, variants = {}, hist = {}, sfx = {} }\n");
             AppendChunks(sb, lines, true);
             AppendChunks(sb, hist, false);
+            if (sfx != null && sfx.Count > 0)
+            {
+                sb.Append("do local s = GoldsmithMarket.sfx\n");
+                foreach (string row in sfx)
+                {
+                    int tab = row.IndexOf('\t');
+                    if (tab <= 0) continue;
+                    sb.Append("s[").Append(LuaStr(row.Substring(0, tab))).Append("]=").Append(LuaStr(row.Substring(tab + 1))).Append("\n");
+                }
+                sb.Append("end\n");
+            }
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
             if (File.Exists(path)) File.Delete(path);
@@ -849,12 +916,14 @@ namespace GoldsmithHelper
     //   #goldsmith-feed 1 / #t=<snapshot unix> / #house=<name> / #fields=...
     //   i<TAB>key<TAB>row       one line per item or suffix variant
     //   h<TAB>key<TAB>14 daily medians, oldest first
+    //   s<TAB>bonus<TAB>14 days of suffix premium and listings (older helpers skip these lines)
     public class FeedData
     {
         public long T;
         public string House = "";
         public List<string> Lines = new List<string>();
         public List<string> Hist = new List<string>();
+        public List<string> Sfx = new List<string>();
     }
 
     public static class Feed
@@ -866,7 +935,7 @@ namespace GoldsmithHelper
             return (long)(d.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
         }
 
-        public static void Write(string path, long snapTime, string houseName, List<string> lines, List<string> hist)
+        public static void Write(string path, long snapTime, string houseName, List<string> lines, List<string> hist, List<string> sfx = null)
         {
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -882,6 +951,7 @@ namespace GoldsmithHelper
                 w.WriteLine("#fields=min,med,qty,auctions,m3,m7,m14,m30,soldPerDay,days,avgQty");
                 foreach (string l in lines) { w.Write("i\t"); w.WriteLine(l); }
                 foreach (string h in hist) { w.Write("h\t"); w.WriteLine(h); }
+                if (sfx != null) foreach (string x in sfx) { w.Write("s\t"); w.WriteLine(x); }
             }
             if (File.Exists(path)) File.Delete(path);
             File.Move(tmp, path);
@@ -907,6 +977,7 @@ namespace GoldsmithHelper
                     if (line.Length < 3 || line[1] != '\t') continue;
                     if (line[0] == 'i') d.Lines.Add(line.Substring(2));
                     else if (line[0] == 'h') d.Hist.Add(line.Substring(2));
+                    else if (line[0] == 's') d.Sfx.Add(line.Substring(2));
                 }
             }
             return d;

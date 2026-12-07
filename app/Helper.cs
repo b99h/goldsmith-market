@@ -383,7 +383,7 @@ namespace GoldsmithHelper
                 foreach (var w in watch) keep.Add(w.ItemId.ToString(CultureInfo.InvariantCulture));
                 hist = feed.Hist.FindAll(h => { int t = h.IndexOf('\t'); return t > 0 && keep.Contains(h.Substring(0, t)); });
             }
-            Engine.WriteLua(dataLua, feed.T, feed.House != "" ? feed.House : Houses.Name(cfg.House), feed.Lines, hist);
+            Engine.WriteLua(dataLua, feed.T, feed.House != "" ? feed.House : Houses.Name(cfg.House), feed.Lines, hist, feed.Sfx);
             string alertsPath = Path.Combine(Path.Combine(Paths.Houses, cfg.House.ToString(CultureInfo.InvariantCulture)), "alerts.tsv");
             var alerts = Engine.CheckAlerts(feed.Lines, save.Watch, alertsPath, feed.T, cfg.DealDrop, cfg.SpikeRise);
             sum.Changed = true;
