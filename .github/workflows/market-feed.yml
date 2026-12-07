@@ -5,7 +5,7 @@ name: Market feed
 # release. The Goldsmith Helper app downloads its player's house from there.
 on:
   schedule:
-    - cron: "13,43 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:
