@@ -890,9 +890,9 @@ namespace GoldsmithHelper
             File.Move(tmp, path);
         }
 
-        static readonly System.Text.RegularExpressions.Regex ItemKey = new System.Text.RegularExpressions.Regex(@"^\d{1,9}(:\d{1,9}(\.\d{1,9}){0,15})?$");
-        static readonly System.Text.RegularExpressions.Regex PlainKey = new System.Text.RegularExpressions.Regex(@"^\d{1,9}$");
-        static readonly System.Text.RegularExpressions.Regex NumberList = new System.Text.RegularExpressions.Regex(@"^[0-9.,:\-]{0,2000}$");
+        static readonly System.Text.RegularExpressions.Regex ItemKey = new System.Text.RegularExpressions.Regex(@"^[0-9]{1,9}(:[0-9]{1,9}(\.[0-9]{1,9}){0,15})?\z");
+        static readonly System.Text.RegularExpressions.Regex PlainKey = new System.Text.RegularExpressions.Regex(@"^[0-9]{1,9}\z");
+        static readonly System.Text.RegularExpressions.Regex NumberList = new System.Text.RegularExpressions.Regex(@"^[0-9.,:\-]{0,2000}\z");
 
         // True when a market row is only numbers and separators, the one shape Data.lua may hold.
         public static bool SafeRow(string key, string val, char kind)
@@ -970,8 +970,9 @@ namespace GoldsmithHelper
     public static class Feed
     {
         public const int FormatVersion = 1;
-        // A whole house unpacks to about 3 MB today; this leaves lots of room and still stops a zip bomb.
-        public const long MaxFeedBytes = 200L * 1024 * 1024;
+        // A whole house unpacks to about 3 MB today. 32 MB leaves room to grow while keeping
+        // Data.lua small enough for the game to load at login.
+        public const long MaxFeedBytes = 32L * 1024 * 1024;
 
         public static long Unix(DateTime d)
         {

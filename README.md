@@ -2,7 +2,7 @@
 
 Shared auction data for the Goldsmith addon in World of Warcraft Forever.
 
-A scheduled GitHub job reads every Forever auction house from Blizzard's official API about twice an hour and publishes one small file per house. The Goldsmith Helper app downloads its player's house from here, so players don't need a Blizzard API key of their own.
+A GitHub job, started every 30 minutes by a small Cloudflare Worker, reads every Forever auction house from Blizzard's official API and publishes one small file per house. The Goldsmith Helper app downloads its player's house from here, so players don't need a Blizzard API key of their own.
 
 ## What gets published
 
@@ -27,8 +27,7 @@ Price history the builder keeps between runs is stored in the `feed-state` relea
 
 ## Notes
 
-- GitHub's schedule is best effort. Runs can start several minutes late, and are sometimes skipped when GitHub is busy. Blizzard only refreshes auction data about once an hour anyway.
-- GitHub pauses scheduled jobs in a public repository after 60 days without a commit. The job makes an empty commit every 45 days to stay on.
+- Blizzard only refreshes auction data about once an hour, so about every other run finds something new.
 - Houses Blizzard hasn't changed since the last run are skipped, so most runs publish little.
 
 ## Building and testing
@@ -48,4 +47,6 @@ Auction data comes from Blizzard Entertainment's public API. Goldsmith is a free
 - The feed only ever holds auction prices from Blizzard's public API. Nothing about any player is published.
 - The Blizzard key lives in this repository's encrypted Actions secrets and is only given to the build step.
 - Helper updates are signed. `updates/latest.txt` carries an RSA signature made with a key that is kept off GitHub, and Helper 1.0.9 and newer refuse any update that isn't signed by it, on top of the SHA-256 check.
+- The setup's SHA-256 is in `updates/latest.txt`. To check a download in PowerShell: `Get-FileHash "Goldsmith Helper Setup.exe"`.
+- Only the repository owner pushes to `main`; the job itself only uploads release files.
 - The helper only writes numbers from the feed into the game's addon folder. Any row that isn't plain numbers is dropped, so a tampered feed can't run code in the game.

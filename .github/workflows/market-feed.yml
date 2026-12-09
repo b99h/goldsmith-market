@@ -1,11 +1,12 @@
 name: Market feed
 
-# Every 30 minutes: read every World of Warcraft Forever auction house with the
+# Read every World of Warcraft Forever auction house with the
 # repository's Blizzard key and publish one small file per house to the "feed"
 # release. The Goldsmith Helper app downloads its player's house from there.
+# Started every 30 minutes by a Cloudflare Worker through workflow_dispatch. There's no
+# GitHub schedule on purpose: GitHub's own timer barely fired for this repo, and a scheduled
+# workflow gets switched off after 60 quiet days, which would also stop the dispatches.
 on:
-  schedule:
-    - cron: "9,39 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -57,14 +58,3 @@ jobs:
         run: |
           tar -czf state.tar.gz -C out state
           gh release upload feed-state state.tar.gz --clobber
-
-      - name: Keep the schedule alive
-        # GitHub pauses scheduled jobs in public repos after 60 days without a commit.
-        run: |
-          last=$(git log -1 --format=%ct)
-          if [ $(( $(date +%s) - last )) -gt $(( 45 * 24 * 3600 )) ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit --allow-empty -m "Keep the market feed schedule running"
-            git push
-          fi

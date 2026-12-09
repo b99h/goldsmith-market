@@ -162,7 +162,14 @@ namespace GoldsmithHelper
         public static void Install(bool startWithWindows)
         {
             if (!Signals.StopRunning(8000)) throw new HelperException("Goldsmith Helper is still running. Right click its tray icon, choose Exit, then try again.");
+            bool fresh = !IsInstalled;
             Directory.CreateDirectory(Paths.InstallDir);
+            try { LockDown(Paths.InstallDir); }
+            catch (Exception ex)
+            {
+                if (fresh) throw new HelperException("Couldn't make " + Paths.InstallDir + " private to your Windows account, so setup stopped. Pick another folder, for example " + Paths.DefaultInstallDir + ". (" + ex.Message + ")");
+                Log.Write("Couldn't make the install folder private: " + ex.Message);
+            }
             string tmp = Paths.InstalledExe + ".new";
             File.Copy(RunningExe, tmp, true);
             for (int i = 0; ; i++)
@@ -189,6 +196,29 @@ namespace GoldsmithHelper
 
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
         static extern bool DeleteFile(string name);
+
+        // Folders made at a drive's root (D:\Goldsmith Helper) let every account on the PC change
+        // what's in them, and this exe starts at sign in. So the install folder gets its own access
+        // list: only this account, SYSTEM and Administrators, nothing inherited from the drive.
+        // A folder that another account owns is refused, because its owner could change that back.
+        public static void LockDown(string dir)
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
+            var me = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            var system = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null);
+            var admins = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null);
+            var sec = Directory.GetAccessControl(dir, System.Security.AccessControl.AccessControlSections.Owner);
+            var owner = sec.GetOwner(typeof(System.Security.Principal.SecurityIdentifier)) as System.Security.Principal.SecurityIdentifier;
+            if (owner != null && !owner.Equals(me) && !owner.Equals(system) && !owner.Equals(admins))
+                throw new HelperException("Another Windows account owns this folder.");
+            var acl = new System.Security.AccessControl.DirectorySecurity();
+            acl.SetAccessRuleProtection(true, false);
+            var inherit = System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
+            foreach (var sid in new[] { me, system, admins })
+                acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(sid, System.Security.AccessControl.FileSystemRights.FullControl, inherit, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            // Setting it by path makes Windows pass the new list down to the files already inside.
+            Directory.SetAccessControl(dir, acl);
+        }
 
         // The downloaded file carries Windows' "came from the internet" mark, and copying keeps
         // it. The installed copy drops it so Windows doesn't warn again at every sign in.

@@ -31,6 +31,24 @@ namespace GoldsmithHelper
         static readonly object Lock = new object();
         public static event Action<string> Written;
 
+        // Swaps the player's own profile folder for %USERPROFILE%, so a log they share doesn't show
+        // their Windows user name.
+        public static string Scrub(string msg)
+        {
+            if (string.IsNullOrEmpty(msg)) return msg;
+            try
+            {
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!string.IsNullOrEmpty(home) && home.Length > 3)
+                    msg = System.Text.RegularExpressions.Regex.Replace(msg, System.Text.RegularExpressions.Regex.Escape(home), "%USERPROFILE%", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                string user = Environment.UserName;
+                if (!string.IsNullOrEmpty(user) && user.Length >= 3)
+                    msg = System.Text.RegularExpressions.Regex.Replace(msg, @"(?<=[\\/])" + System.Text.RegularExpressions.Regex.Escape(user) + @"(?=[\\/]|$)", "%USERNAME%", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            }
+            catch { }
+            return msg;
+        }
+
         public static void Write(string msg)
         {
             lock (Lock)
@@ -45,7 +63,7 @@ namespace GoldsmithHelper
                         if (File.Exists(old)) File.Delete(old);
                         File.Move(Paths.LogFile, old);
                     }
-                    File.AppendAllText(Paths.LogFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "  " + msg + Environment.NewLine);
+                    File.AppendAllText(Paths.LogFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "  " + Scrub(msg) + Environment.NewLine);
                 }
                 catch { }
             }
