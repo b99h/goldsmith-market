@@ -2,6 +2,12 @@
 
 Shared auction data for the Goldsmith addon in World of Warcraft Forever.
 
+## Download
+
+**[Download Goldsmith Helper for Windows](https://github.com/b99h/goldsmith-market/raw/main/updates/GoldsmithHelperSetup.exe)**
+
+Run the setup, pick where to install, and the helper installs the Goldsmith addon for you. After that it keeps itself and the addon up to date. Windows may show a "Windows protected your PC" notice because the setup isn't code signed; choose More info, then Run anyway.
+
 A GitHub job, started every 30 minutes by a small Cloudflare Worker, reads every Forever auction house from Blizzard's official API and publishes one small file per house. The Goldsmith Helper app downloads its player's house from here, so players don't need a Blizzard API key of their own.
 
 ## What gets published
