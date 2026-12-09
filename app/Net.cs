@@ -13,7 +13,7 @@ namespace GoldsmithHelper
     public static class AppInfo
     {
         public const string Name = "Goldsmith Helper";
-        public const string Version = "1.0.8";
+        public const string Version = "1.0.9";
         public const string AddonVersion = "0.9.5";
         // Where the shared market feed is published (a GitHub release that the feed job refreshes).
         public const string FeedBase = "https://github.com/b99h/goldsmith-market/releases/download/feed/";
@@ -34,6 +34,9 @@ namespace GoldsmithHelper
 
     public class WebHttp : IHttp
     {
+        // Larger than anything Blizzard, Undermine, GitHub or an update sends back.
+        public const long MaxResponseBytes = 300L * 1024 * 1024;
+
         static WebHttp()
         {
             try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
@@ -68,7 +71,7 @@ namespace GoldsmithHelper
                 var r = new HttpResult { Status = (int)resp.StatusCode };
                 using (var ms = new MemoryStream())
                 {
-                    resp.GetResponseStream().CopyTo(ms);
+                    new CappedStream(resp.GetResponseStream(), MaxResponseBytes).CopyTo(ms);
                     r.Raw = ms.ToArray();
                 }
                 r.Body = Encoding.UTF8.GetString(r.Raw);
@@ -149,12 +152,24 @@ namespace GoldsmithHelper
 
         public static string Url(string region, string path)
         {
+            region = Regions.Check(region);
             return "https://" + region + ".api.blizzard.com" + path + "?namespace=dynamic-forever-" + region + "&locale=en_US";
         }
 
         public HttpResult Get(string token, string region, string path, DateTime? since)
         {
             return http.Send("GET", Url(region, path), new Dictionary<string, string> { { "Authorization", "Bearer " + token } }, null, since);
+        }
+    }
+
+    public static class Regions
+    {
+        public static readonly string[] All = { "us", "eu", "kr", "tw" };
+        // Region goes into web addresses, so only Blizzard's four region codes are used.
+        public static string Check(string region)
+        {
+            string r = (region ?? "").Trim().ToLowerInvariant();
+            return Array.IndexOf(All, r) >= 0 ? r : "us";
         }
     }
 

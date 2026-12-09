@@ -96,6 +96,7 @@ namespace GoldsmithHelper
             string p = (picked ?? "").Trim().Trim('"');
             if (p == "") throw new HelperException("Choose a folder to install to.");
             if (!Path.IsPathRooted(p)) throw new HelperException("Use a full folder path, for example " + Paths.DefaultInstallDir + ".");
+            if (p.IndexOfAny(new[] { '%', '"', '^', '!' }) >= 0) throw new HelperException("Pick a folder whose path has no % \" ^ or ! in it.");
             p = Path.GetFullPath(p).TrimEnd('\\', '/');
             if (p.Length <= 3) p = p + "\\";
             if (!string.Equals(Path.GetFileName(p), "Goldsmith Helper", StringComparison.OrdinalIgnoreCase)) p = Path.Combine(p, "Goldsmith Helper");
@@ -322,8 +323,35 @@ namespace GoldsmithHelper
     public class SelfUpdate
     {
         public const string ReleaseBase = "https://raw.githubusercontent.com/b99h/goldsmith-market/main/updates/";
-        public string Version = "", File = "", Sha256 = "", Addon = "";
+        // Public half of the key that signs latest.txt. The private half never goes near GitHub, so
+        // someone who got into the GitHub account still couldn't push a helper players would accept.
+        public const string SigningKey = "<RSAKeyValue><Modulus>ubjWk4v2LAVz6Nk0RfYluaCJHgo8adUaW0XEjVFiJN4a4qmbZpm4TR79wDY5YJgrdJJUqYhjgW1RkTk/swFejXBAFt4sgs/VkPfLpzor8Fo8g2FKDthjrmbCmz/ZHSI4nYh/YQbTHczFxZEfCfu+MB4CWbwgoRSS1sV684eRqqHIhD0X/bZGO2JIfqu5pm5BvZAJzbm4TYgvX3tSVhTIdaWzyzUwcusRqBVsVzYnWhfHwoMjc/Oe9c62A5Zto94dEfOTtnKwZOEJmcG60h9119NGUJBT0E7Udw27IHin6v2V4gKWCOLoK7sb/LaLb8TLU1D7SeNuKOSObSYPIB+LF9PrH/lGIz5hpf1K1JYwsgqMOmxQq14piCj3ce3kA7XJ6+hGMjNn7Nhh8keXZgUqWGIFC3F+GjHG1REyTQkCFo2PfuWf+7ujTtTl8/585iob6vYqSkP9x8WqHWg0KfOa+zixRn3oSHbMmEu5nl1b4uk1OMZujwocd7jsxAvkMlYd</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
+        public string Version = "", File = "", Sha256 = "", Addon = "", Sig = "";
         public long Size;
+
+        // The exact text the signature covers, built from the fields rather than the file,
+        // so line endings or extra lines can't change what was signed.
+        public string Canonical()
+        {
+            return "goldsmith-update 1\nversion=" + Version + "\naddon=" + Addon + "\nfile=" + File
+                + "\nsize=" + Size.ToString(CultureInfo.InvariantCulture) + "\nsha256=" + Sha256 + "\n";
+        }
+
+        public bool SignatureOk(string publicKeyXml = SigningKey)
+        {
+            if (string.IsNullOrEmpty(Sig)) return false;
+            try
+            {
+                byte[] sig = Convert.FromBase64String(Sig);
+                using (var rsa = new RSACryptoServiceProvider())
+                {
+                    rsa.PersistKeyInCsp = false;
+                    rsa.FromXmlString(publicKeyXml);
+                    return rsa.VerifyData(Encoding.UTF8.GetBytes(Canonical()), CryptoConfig.MapNameToOID("SHA256"), sig);
+                }
+            }
+            catch { return false; }
+        }
 
         public static SelfUpdate Parse(string text)
         {
@@ -338,11 +366,13 @@ namespace GoldsmithHelper
                 else if (k == "file") u.File = v;
                 else if (k == "sha256") u.Sha256 = v.ToLowerInvariant();
                 else if (k == "addon") u.Addon = v;
+                else if (k == "sig") u.Sig = v;
                 else if (k == "size") long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out u.Size);
             }
             if (!Regex.IsMatch(u.Version, @"^\d+(\.\d+){1,3}$")) return null;
             if (!Regex.IsMatch(u.File, @"^[A-Za-z0-9._-]+\.exe$")) return null;
-            if (!Regex.IsMatch(u.Sha256, "^[0-9a-f]{64}$") || u.Size <= 0) return null;
+            if (!Regex.IsMatch(u.Sha256, "^[0-9a-f]{64}$") || u.Size <= 0 || u.Size > MaxSetupBytes) return null;
+            if (u.Addon != "" && !Regex.IsMatch(u.Addon, @"^\d+(\.\d+){1,3}$")) return null;
             return u;
         }
 
@@ -354,8 +384,12 @@ namespace GoldsmithHelper
             if (r.Status != 200) throw new HelperException("The update check got an unexpected answer (" + r.Status + ").");
             var u = Parse(r.Body);
             if (u == null) throw new HelperException("The update information couldn't be read.");
+            if (BundledAddon.CompareVersions(u.Version, AppInfo.Version) <= 0) return null;
+            if (!u.SignatureOk()) throw new HelperException("An update was offered without a valid signature, so it was ignored.");
             return BundledAddon.CompareVersions(u.Version, AppInfo.Version) > 0 ? u : null;
         }
+
+        public const long MaxSetupBytes = 50L * 1024 * 1024;
 
         public static string Hash(byte[] data)
         {

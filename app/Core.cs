@@ -660,7 +660,7 @@ namespace GoldsmithHelper
             {
                 if (c == '\\' || c == '"') sb.Append('\\').Append(c);
                 else if (c == '\n') sb.Append("\\n");
-                else if (c < 32) sb.Append(' ');
+                else if (c < 32 || c == '|') sb.Append(' '); // | starts the game's colour and link codes
                 else sb.Append(c);
             }
             return sb.Append('"').ToString();
@@ -879,6 +879,7 @@ namespace GoldsmithHelper
                 {
                     int tab = row.IndexOf('\t');
                     if (tab <= 0) continue;
+                    if (!SafeRow(row.Substring(0, tab), row.Substring(tab + 1), 's')) continue;
                     sb.Append("s[").Append(LuaStr(row.Substring(0, tab))).Append("]=").Append(LuaStr(row.Substring(tab + 1))).Append("\n");
                 }
                 sb.Append("end\n");
@@ -887,6 +888,18 @@ namespace GoldsmithHelper
             File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
             if (File.Exists(path)) File.Delete(path);
             File.Move(tmp, path);
+        }
+
+        static readonly System.Text.RegularExpressions.Regex ItemKey = new System.Text.RegularExpressions.Regex(@"^\d{1,9}(:\d{1,9}(\.\d{1,9}){0,15})?$");
+        static readonly System.Text.RegularExpressions.Regex PlainKey = new System.Text.RegularExpressions.Regex(@"^\d{1,9}$");
+        static readonly System.Text.RegularExpressions.Regex NumberList = new System.Text.RegularExpressions.Regex(@"^[0-9.,:\-]{0,2000}$");
+
+        // True when a market row is only numbers and separators, the one shape Data.lua may hold.
+        public static bool SafeRow(string key, string val, char kind)
+        {
+            if (key == null || val == null) return false;
+            if (!(kind == 'i' ? ItemKey : PlainKey).IsMatch(key)) return false;
+            return NumberList.IsMatch(val);
         }
 
         static void AppendChunks(StringBuilder sb, List<string> rows, bool items)
@@ -901,7 +914,11 @@ namespace GoldsmithHelper
                 {
                     string row = rows[k];
                     int tab = row.IndexOf('\t');
+                    if (tab <= 0) continue;
                     string key = row.Substring(0, tab), val = row.Substring(tab + 1);
+                    // These go into Lua source unquoted or in plain quotes, so only digits and
+                    // separators get through. Anything else in a feed is dropped, never run.
+                    if (!SafeRow(key, val, items ? 'i' : 'h')) continue;
                     if (!items) sb.Append("h[").Append(key).Append("]=\"").Append(val).Append("\"\n");
                     else if (key.IndexOf(':') < 0) sb.Append("i[").Append(key).Append("]=\"").Append(val).Append("\"\n");
                     else sb.Append("v[\"").Append(key).Append("\"]=\"").Append(val).Append("\"\n");
@@ -926,9 +943,35 @@ namespace GoldsmithHelper
         public List<string> Sfx = new List<string>();
     }
 
+    // Stops reading once a stream has given more than its limit, so a hostile or broken
+    // gzip file can't fill memory when it's unpacked.
+    public class CappedStream : Stream
+    {
+        readonly Stream inner; readonly long max; long read;
+        public CappedStream(Stream inner, long max) { this.inner = inner; this.max = max; }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int n = inner.Read(buffer, offset, count);
+            read += n;
+            if (read > max) throw new InvalidDataException("The file is larger than any real market file.");
+            return n;
+        }
+        public override bool CanRead { get { return true; } }
+        public override bool CanSeek { get { return false; } }
+        public override bool CanWrite { get { return false; } }
+        public override long Length { get { throw new NotSupportedException(); } }
+        public override long Position { get { return read; } set { throw new NotSupportedException(); } }
+        public override void Flush() { }
+        public override long Seek(long o, SeekOrigin so) { throw new NotSupportedException(); }
+        public override void SetLength(long v) { throw new NotSupportedException(); }
+        public override void Write(byte[] b, int o, int c) { throw new NotSupportedException(); }
+    }
+
     public static class Feed
     {
         public const int FormatVersion = 1;
+        // A whole house unpacks to about 3 MB today; this leaves lots of room and still stops a zip bomb.
+        public const long MaxFeedBytes = 200L * 1024 * 1024;
 
         public static long Unix(DateTime d)
         {
@@ -962,7 +1005,7 @@ namespace GoldsmithHelper
             var d = new FeedData();
             using (var ms = new MemoryStream(gz))
             using (var z = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionMode.Decompress))
-            using (var r = new StreamReader(z, Encoding.UTF8))
+            using (var r = new StreamReader(new CappedStream(z, MaxFeedBytes), Encoding.UTF8))
             {
                 string first = r.ReadLine();
                 if (first == null || !first.StartsWith("#goldsmith-feed ")) throw new InvalidDataException("Not a Goldsmith feed file.");
@@ -973,7 +1016,7 @@ namespace GoldsmithHelper
                 while ((line = r.ReadLine()) != null)
                 {
                     if (line.StartsWith("#t=")) { long.TryParse(line.Substring(3), out d.T); continue; }
-                    if (line.StartsWith("#house=")) { d.House = line.Substring(7); continue; }
+                    if (line.StartsWith("#house=")) { d.House = line.Substring(7); if (d.House.Length > 64) d.House = d.House.Substring(0, 64); continue; }
                     if (line.Length < 3 || line[1] != '\t') continue;
                     if (line[0] == 'i') d.Lines.Add(line.Substring(2));
                     else if (line[0] == 'h') d.Hist.Add(line.Substring(2));

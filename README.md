@@ -42,3 +42,10 @@ BLIZZARD_CLIENT_ID=... BLIZZARD_CLIENT_SECRET=... dotnet run --project feed/Gold
 `app/` also holds the source of the Goldsmith Helper Windows app.
 
 Auction data comes from Blizzard Entertainment's public API. Goldsmith is a free fan project, isn't made or endorsed by Blizzard, and the feed is never sold.
+
+## Security
+
+- The feed only ever holds auction prices from Blizzard's public API. Nothing about any player is published.
+- The Blizzard key lives in this repository's encrypted Actions secrets and is only given to the build step.
+- Helper updates are signed. `updates/latest.txt` carries an RSA signature made with a key that is kept off GitHub, and Helper 1.0.9 and newer refuse any update that isn't signed by it, on top of the SHA-256 check.
+- The helper only writes numbers from the feed into the game's addon folder. Any row that isn't plain numbers is dropped, so a tampered feed can't run code in the game.

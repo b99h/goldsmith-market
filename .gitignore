@@ -4,3 +4,6 @@ out/
 *.exe
 state.tar.gz
 !updates/*.exe
+*.pem
+*.key
+signing/

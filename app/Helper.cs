@@ -251,7 +251,7 @@ namespace GoldsmithHelper
         public bool UsesFeed { get { return Source == "feed"; } }
         public string FeedBase { get { string v = S.Str("feedBase", ""); return v != "" ? v.TrimEnd('/') + "/" : AppInfo.FeedBase; } }
         public string AddOns { get { return S.Str("addOns"); } set { S.Set("addOns", value); } }
-        public string Region { get { return S.Str("region", "us"); } set { S.Set("region", value); } }
+        public string Region { get { return Regions.Check(S.Str("region", "us")); } set { S.Set("region", Regions.Check(value)); } }
         public string ClientId { get { return S.Str("clientId"); } set { S.Set("clientId", value); } }
         public string ClientSecret { get { return Secret.Unprotect(S.Str("clientSecret")); } set { S.Set("clientSecret", Secret.Protect(value)); } }
         public bool HasUndermine { get { return S.Str("undermineKey") != ""; } }
@@ -471,6 +471,8 @@ namespace GoldsmithHelper
                 cfg.Save();
             }
             string region = cfg.Region;
+            // The realm name came from Undermine's list and goes into a web address with the key attached.
+            if (realm != null && !Regex.IsMatch(realm, "^[A-Za-z0-9_-]{1,64}$")) { Log.Write("Undermine realm name looked wrong, so history was skipped."); return; }
             int spent = 0, done = 0;
             var head = new Dictionary<string, string> { { "Authorization", "ApiKey " + key } };
             foreach (var w in Engine.ParseWatch(watch))
