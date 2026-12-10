@@ -1,11 +1,11 @@
 name: Market feed
 
-# Read every World of Warcraft Forever auction house with the
-# repository's Blizzard key and publish one small file per house to the "feed"
-# release. The Goldsmith Helper app downloads its player's house from there.
-# Started every 30 minutes by a Cloudflare Worker through workflow_dispatch. There's no
-# GitHub schedule on purpose: GitHub's own timer barely fired for this repo, and a scheduled
-# workflow gets switched off after 60 quiet days, which would also stop the dispatches.
+# Reads every World of Warcraft Forever auction house with the repository's Blizzard API key and
+# publishes one small file per house to the "feed" release, where Goldsmith Helper downloads it.
+#
+# Runs on workflow_dispatch only. An external scheduler starts it every 30 minutes; GitHub's own
+# cron schedule proved unreliable for this repository, and scheduled workflows are disabled after
+# 60 days without repository activity. See docs/self-hosting.md.
 on:
   workflow_dispatch:
 
@@ -30,9 +30,9 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Make sure the release slots exist
+      - name: Create the releases if missing
         run: |
-          gh release view feed >/dev/null 2>&1 || gh release create feed --title "Market feed" --notes "Goldsmith market data for World of Warcraft Forever, refreshed every 30 minutes and read by the Goldsmith Helper app. Built from Blizzard's auction API." --latest=false
+          gh release view feed >/dev/null 2>&1 || gh release create feed --title "Market feed" --notes "Goldsmith market data for World of Warcraft Forever, refreshed every 30 minutes and read by Goldsmith Helper. Built from Blizzard's auction API." --latest=false
           gh release view feed-state >/dev/null 2>&1 || gh release create feed-state --title "Feed builder state" --notes "Price history the feed builder keeps between runs. Not meant for download." --prerelease --latest=false
 
       - name: Restore history
@@ -44,7 +44,7 @@ jobs:
         env:
           BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
           BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
-        run: dotnet run -c Release --project feed/GoldsmithFeed.csproj -- --out out --regions "$REGIONS"
+        run: dotnet run -c Release --project src/Feed/GoldsmithFeed.csproj -- --out out --regions "$REGIONS"
 
       - name: Publish what changed
         run: |
