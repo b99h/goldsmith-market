@@ -1,0 +1,21 @@
+## Interface: 16001
+## Title: Goldsmith
+## Notes: Remembers your characters' professions and recipes and ranks crafts by profit using Auctionator prices.
+## Author: b99h
+## Version: 0.9.7
+## SavedVariables: GoldsmithDB
+## OptionalDeps: Auctionator, Goldsmith_Market
+
+Core.lua
+Market.lua
+Prices.lua
+Sales.lua
+Cooldowns.lua
+Professions.lua
+Inventory.lua
+Craft.lua
+Plan.lua
+Opportunities.lua
+Assistant.lua
+UI.lua
+Settings.lua

@@ -2,9 +2,10 @@
   <!--
     Goldsmith Helper, the Windows tray app and installer. See CONTRIBUTING.md.
 
-    To bundle the Goldsmith addon, pass a zip whose root holds the Goldsmith/ folder:
+    The Goldsmith addon in src/Addon/Goldsmith is zipped and embedded in the exe on every build,
+    so one download installs both and a helper update carries the newest addon. To bundle a
+    different zip (its root must hold the Goldsmith/ folder):
       dotnet build src/Helper -c Release -p:AddonZip=path\to\Goldsmith.zip
-    Without it the helper builds and works, but doesn't offer to install the addon.
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -19,7 +20,8 @@
     <!-- Assembly attributes, including the target framework, are set in Program.cs. -->
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
-    <AddonZip Condition="'$(AddonZip)' == ''">$(MSBuildProjectDirectory)\Goldsmith.zip</AddonZip>
+    <!-- Holds the Goldsmith/ folder, so the zip's root does too. -->
+    <AddonSource>$(MSBuildProjectDirectory)\..\Addon</AddonSource>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/*.cs" />
@@ -29,7 +31,17 @@
     <Reference Include="System.Security" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
-  <ItemGroup Condition="Exists('$(AddonZip)')">
+  <ItemGroup Condition="'$(AddonZip)' != ''">
     <EmbeddedResource Include="$(AddonZip)" LogicalName="Goldsmith.zip" />
   </ItemGroup>
+
+  <!-- Zips src/Addon and embeds it, unless a zip was passed in. -->
+  <Target Name="BundleAddon" BeforeTargets="BeforeBuild" Condition="'$(AddonZip)' == ''">
+    <Error Condition="!Exists('$(AddonSource)\Goldsmith\Goldsmith.toc')" Text="The Goldsmith addon is missing from $(AddonSource)\Goldsmith." />
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <ZipDirectory SourceDirectory="$(AddonSource)" DestinationFile="$(IntermediateOutputPath)Goldsmith.zip" Overwrite="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)Goldsmith.zip" LogicalName="Goldsmith.zip" />
+    </ItemGroup>
+  </Target>
 </Project>
