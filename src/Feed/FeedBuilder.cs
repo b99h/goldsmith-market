@@ -38,7 +38,14 @@ namespace GoldsmithHelper
             }
             try
             {
-                var list = new List<string>(regions.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries));
+                // Regions name files and folders, so only Blizzard's four codes are accepted.
+                var list = new List<string>();
+                foreach (string given in regions.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string code = given.Trim().ToLowerInvariant();
+                    if (Array.IndexOf(Regions.All, code) < 0) { Console.Error.WriteLine("Unknown region \"" + given + "\". Use " + string.Join(", ", Regions.All) + "."); return 2; }
+                    if (!list.Contains(code)) list.Add(code);
+                }
                 var r = Build(new WebHttp(), outDir, list, id, secret, DateTime.UtcNow);
                 Console.WriteLine(r.Summary);
                 return r.Published > 0 || r.Unchanged > 0 ? 0 : 1;

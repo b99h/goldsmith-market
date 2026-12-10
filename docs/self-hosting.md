@@ -31,7 +31,7 @@ curl -X POST \
   -d '{"ref":"main"}'
 ```
 
-Use a fine-grained personal access token limited to that one repository, with only **Actions: Read and write** permission.
+Use a fine-grained personal access token limited to that one repository, with only **Actions: Read and write** permission and an expiry date. That permission can start the workflow on any branch, so the workflow itself refuses to run anywhere but `main`.
 
 ## 3. Point a helper at it
 

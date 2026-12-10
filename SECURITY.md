@@ -18,7 +18,7 @@ Reports about these are especially welcome:
 ## Design notes
 
 - Helper updates must carry a valid RSA signature from a key that is kept off GitHub, as well as a matching size and SHA-256. A compromised repository alone can't push a helper that installed copies accept.
-- Only rows made entirely of digits and separators are written to `Data.lua`.
+- The market feed itself isn't signed. The helper treats it as untrusted data: someone who took over this repository could publish wrong prices, but not code, because only rows made entirely of digits and separators are written to `Data.lua`.
 - Downloads and decompression have size caps, and JSON nesting is capped too.
 - API keys are stored with Windows DPAPI for the current user.
 - The install folder's permissions are limited to the current user, SYSTEM and Administrators.

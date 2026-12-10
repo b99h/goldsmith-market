@@ -2,6 +2,15 @@
 
 Goldsmith Helper releases. The Goldsmith addon version bundled with each release is in parentheses.
 
+## Unreleased (Goldsmith 0.9.7)
+
+- Goldsmith 0.9.7: sales tracking counts only auction house mail, so mail from other players titled like an auction can't change your sales numbers. Names from mail are cleaned before they're stored or printed, and names waiting for their item are capped at 200.
+- Goldsmith 0.9.7: market numbers that are negative, infinite or not numbers are ignored, and the Suffixes tab stops asking the game for names that never load after a few tries.
+- Goldsmith 0.9.7: `/gs check` no longer prints your character's GUID, problem reports point to the GitHub issues page, and the old Gold Planner save is only taken over when it looks like one. The main window, Settings window and slash command now use Goldsmith names, so the main window's position resets once.
+- The helper refuses a download that a redirect moves from https to plain http.
+- The market feed workflow runs only from `main`, and its release write token reaches only the steps that talk to GitHub.
+- The feed builder accepts only Blizzard's region codes.
+
 ## 1.0.11 (Goldsmith 0.9.6), 2026-12-10
 
 - Source reorganized into `src/Shared`, `src/Helper` and `src/Feed`. The helper now has a project file and builds in CI.

@@ -20,7 +20,11 @@ namespace GoldsmithHelper
         static readonly Regex ItemKey = new Regex(@"^[0-9]{1,9}(:[0-9]{1,9}(\.[0-9]{1,9}){0,15})?\z");
         static readonly Regex PlainKey = new Regex(@"^[0-9]{1,9}\z");
         static readonly Regex BonusKey = new Regex(@"^[0-9]{1,9}(\.[0-9]{1,9}){0,15}\z");
-        static readonly Regex NumberList = new Regex(@"^[0-9.,:\-]{0,2000}\z");
+        // Values are lists of plain numbers, some of them empty. Each number has at most 12 digits
+        // (more copper than the game allows) and no sign, so the addon never reads a negative or
+        // an infinite price.
+        const int MaxValueLength = 2000;
+        static readonly Regex NumberList = new Regex(@"^(?:[0-9]{1,12}(?:\.[0-9]{1,6})?)?(?:[,:](?:[0-9]{1,12}(?:\.[0-9]{1,6})?)?)*\z");
 
         public enum RowKind { Item, History, Suffix }
 
@@ -29,7 +33,7 @@ namespace GoldsmithHelper
         {
             if (key == null || val == null) return false;
             Regex keyShape = kind == RowKind.Item ? ItemKey : kind == RowKind.History ? PlainKey : BonusKey;
-            return keyShape.IsMatch(key) && NumberList.IsMatch(val);
+            return keyShape.IsMatch(key) && val.Length <= MaxValueLength && NumberList.IsMatch(val);
         }
 
         public static void Write(string path, long snapTime, string houseName, List<string> items, List<string> hist, List<string> sfx)
