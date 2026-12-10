@@ -8,8 +8,8 @@ out/
 # Feed builder state when run locally
 state.tar.gz
 
-# The Goldsmith addon zip bundled into local helper builds
-src/Helper/Goldsmith.zip
+# Addon zips made by hand for builds without the .NET SDK (see CONTRIBUTING.md)
+Goldsmith.zip
 
 # Signing keys never belong in the repository
 *.pem

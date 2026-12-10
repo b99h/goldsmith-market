@@ -79,10 +79,11 @@ To uninstall, go to Windows **Settings → Apps → Installed apps → Goldsmith
 | `src/Shared` | Code used by both programs: Blizzard API, auction engine, feed format, `Data.lua` writer |
 | `src/Helper` | Goldsmith Helper, the Windows tray app and installer (.NET Framework 4.7.2) |
 | `src/Feed` | The feed builder console app (.NET 8) |
+| `src/Addon/Goldsmith` | The Goldsmith addon itself (Lua). Every helper build bundles it. |
 | `updates` | The current helper setup and its signed `latest.txt` |
 | `docs` | [Feed format](docs/feed-format.md) and [running your own feed](docs/self-hosting.md) |
 
-The Goldsmith addon is developed separately. Its releases are bundled into the helper at build time.
+The helper carries the addon inside its exe, so a helper update also brings players the addon from `src/Addon/Goldsmith`.
 
 ## Building
 

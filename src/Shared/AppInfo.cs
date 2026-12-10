@@ -10,7 +10,7 @@ namespace GoldsmithHelper
         public const string Version = "1.0.11";
 
         // The Goldsmith addon version this helper bundles.
-        public const string AddonVersion = "0.9.6";
+        public const string AddonVersion = "0.9.7";
 
         // The GitHub repository that publishes the market feed and helper updates.
         // A fork that publishes its own feed and builds changes this.

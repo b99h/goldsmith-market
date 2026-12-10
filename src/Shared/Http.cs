@@ -57,6 +57,10 @@ namespace GoldsmithHelper
             }
             using (resp)
             {
+                // .NET Framework follows a redirect from https to plain http. Nothing this app
+                // downloads should ever leave https, so such an answer is refused unread.
+                if (req.RequestUri.Scheme == Uri.UriSchemeHttps && resp.ResponseUri != null && resp.ResponseUri.Scheme != Uri.UriSchemeHttps)
+                    throw new HelperException("A download was redirected away from a secure connection, so it was refused.");
                 var r = new HttpResult { Status = (int)resp.StatusCode };
                 using (var ms = new MemoryStream())
                 {

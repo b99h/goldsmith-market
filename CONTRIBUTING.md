@@ -13,13 +13,13 @@ You need the [.NET 8 SDK](https://dotnet.microsoft.com/download).
 
 ### Bundling the addon
 
-The helper embeds the Goldsmith addon from `src/Helper/Goldsmith.zip` when that file exists. The zip's root must contain the `Goldsmith/` folder. To use a zip somewhere else:
+Every helper build zips the addon in `src/Addon/Goldsmith` and embeds it in the exe. Installed helpers put a newer bundled addon into the player's game folder on their next market update, so an addon change reaches players with the next signed helper release. Raise `## Version` in `Goldsmith.toc` and `AppInfo.AddonVersion` together; the helper only replaces an older version.
+
+To bundle a different zip instead (its root must contain the `Goldsmith/` folder):
 
 ```
 dotnet build src/Helper -c Release -p:AddonZip=C:\path\to\Goldsmith.zip
 ```
-
-Without the zip, the helper still builds and runs; it just doesn't offer to install the addon.
 
 ### Without the .NET SDK
 
@@ -27,19 +27,19 @@ The code is limited to C# 5, so the helper also builds with the compiler that sh
 
 ```powershell
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+Compress-Archive -Path src\Addon\Goldsmith -DestinationPath Goldsmith.zip -Force
 $src = (Get-ChildItem src\Shared, src\Helper -Recurse -Filter *.cs).FullName
 & $csc -nologo -target:winexe -out:GoldsmithHelper.exe -win32icon:src\Helper\app.ico `
   -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.IO.Compression.dll -r:System.Security.dll `
-  -resource:src\Helper\Goldsmith.zip,Goldsmith.zip @src
+  -resource:Goldsmith.zip,Goldsmith.zip @src
 ```
-
-Leave out the `-resource:` line if you have no addon zip.
 
 ## Code layout
 
 - `src/Shared`: compiled into both programs. Keep it free of Windows-only APIs; the feed builder runs on Linux.
 - `src/Helper`: the tray app, installer and self-update. Its windows are in `src/Helper/Ui`.
 - `src/Feed`: the feed builder entry point.
+- `src/Addon/Goldsmith`: the Goldsmith addon. It reads `Goldsmith_Market/Data.lua`, which the helper writes; treat that data as untrusted.
 
 ## Guidelines
 
