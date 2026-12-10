@@ -7,7 +7,7 @@ namespace GoldsmithHelper
 
         // The helper's version. Also used for the assembly version (Program.cs) and must match
         // updates/latest.txt when a release is published.
-        public const string Version = "1.0.11";
+        public const string Version = "1.0.12";
 
         // The Goldsmith addon version this helper bundles.
         public const string AddonVersion = "0.9.7";

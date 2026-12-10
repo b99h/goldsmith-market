@@ -2,7 +2,7 @@
 
 Goldsmith Helper releases. The Goldsmith addon version bundled with each release is in parentheses.
 
-## Unreleased (Goldsmith 0.9.7)
+## 1.0.12 (Goldsmith 0.9.7), 2026-12-10
 
 - The Goldsmith addon's source now lives in `src/Addon/Goldsmith`, and every helper build zips and bundles it from there.
 - Goldsmith 0.9.7: sales tracking counts only auction house mail, so mail from other players titled like an auction can't change your sales numbers. Names from mail are cleaned before they're stored or printed, and names waiting for their item are capped at 200.
