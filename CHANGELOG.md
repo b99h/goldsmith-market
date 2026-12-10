@@ -2,7 +2,7 @@
 
 Goldsmith Helper releases. The Goldsmith addon version bundled with each release is in parentheses.
 
-## Unreleased
+## 1.0.11 (Goldsmith 0.9.6), 2026-12-10
 
 - Source reorganized into `src/Shared`, `src/Helper` and `src/Feed`. The helper now has a project file and builds in CI.
 - Fixed: suffix trends for gear with more than one bonus ID were dropped from `Data.lua`.
