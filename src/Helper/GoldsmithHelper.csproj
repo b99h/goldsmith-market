@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Goldsmith Helper, the Windows tray app and installer. See CONTRIBUTING.md.
+
+    To bundle the Goldsmith addon, pass a zip whose root holds the Goldsmith/ folder:
+      dotnet build src/Helper -c Release -p:AddonZip=path\to\Goldsmith.zip
+    Without it the helper builds and works, but doesn't offer to install the addon.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>GoldsmithHelper</AssemblyName>
+    <RootNamespace>GoldsmithHelper</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- C# 5 keeps the code buildable with the compiler that ships with .NET Framework. -->
+    <LangVersion>5</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- Assembly attributes, including the target framework, are set in Program.cs. -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <AddonZip Condition="'$(AddonZip)' == ''">$(MSBuildProjectDirectory)\Goldsmith.zip</AddonZip>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/*.cs" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Security" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(AddonZip)')">
+    <EmbeddedResource Include="$(AddonZip)" LogicalName="Goldsmith.zip" />
+  </ItemGroup>
+</Project>

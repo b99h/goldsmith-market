@@ -1,23 +1,27 @@
 // Goldsmith Helper: one exe that is both the installer and the app.
-//   Opened from anywhere else (Downloads):  install or update, then start.
-//   Opened from its installed place:         tray app (or bring the running one forward).
-//   --background                             tray app, no window (used at Windows sign in).
-//   --uninstall [--quiet]                    remove it (used by Installed apps).
-//   --update                                 (downloaded setup) replace the installed copy, then restart it.
+//
+//   Opened from anywhere else (Downloads)   install or update, then start
+//   Opened from its install folder          tray app, or bring the running one forward
+//   --background                            tray app without a window (used at Windows sign in)
+//   --updated                               with --background: show "updated" once (after a self update)
+//   --update                                run by a downloaded setup: replace the installed copy, then restart it
+//   --uninstall [--quiet]                   remove it (used by Installed apps)
+//   --portable                              run the tray app from wherever it is, without installing
 using System;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Goldsmith Helper")]
+[assembly: AssemblyTitle(GoldsmithHelper.AppInfo.Name)]
 [assembly: AssemblyDescription("Auction prices and sales estimates for the Goldsmith addon in World of Warcraft Forever")]
-[assembly: AssemblyProduct("Goldsmith Helper")]
+[assembly: AssemblyProduct(GoldsmithHelper.AppInfo.Name)]
 [assembly: AssemblyCompany("Goldsmith")]
-[assembly: AssemblyCopyright("Free to share")]
-[assembly: AssemblyVersion("1.0.10.0")]
-[assembly: AssemblyFileVersion("1.0.10.0")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 b99h. MIT License.")]
+[assembly: AssemblyVersion(GoldsmithHelper.AppInfo.Version + ".0")]
+[assembly: AssemblyFileVersion(GoldsmithHelper.AppInfo.Version + ".0")]
 [assembly: ComVisible(false)]
+// Set by hand so builds with the .NET Framework's own compiler get .NET 4.7.2 behaviour (TLS defaults and the like).
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2", FrameworkDisplayName = ".NET Framework 4.7.2")]
 
 namespace GoldsmithHelper
@@ -31,8 +35,6 @@ namespace GoldsmithHelper
         static int Main(string[] args)
         {
             bool background = Has(args, "--background");
-            bool uninstall = Has(args, "--uninstall");
-            bool quiet = Has(args, "--quiet");
             try { if (Environment.OSVersion.Version.Major >= 6) SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -41,10 +43,10 @@ namespace GoldsmithHelper
 
             Installer.UseRegisteredLocation();
 
-            if (uninstall)
+            if (Has(args, "--uninstall"))
             {
-                if (quiet) { Signals.StopRunning(8000); Installer.Uninstall(false, true); return 0; }
-                Application.Run(new UninstallForm());
+                if (Has(args, "--quiet")) { Signals.StopRunning(); Installer.Uninstall(false, true); }
+                else Application.Run(new UninstallForm());
                 return 0;
             }
 

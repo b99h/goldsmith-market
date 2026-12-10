@@ -1,9 +1,17 @@
+# Build output
 bin/
 obj/
 out/
 *.exe
-state.tar.gz
 !updates/*.exe
+
+# Feed builder state when run locally
+state.tar.gz
+
+# The Goldsmith addon zip bundled into local helper builds
+src/Helper/Goldsmith.zip
+
+# Signing keys never belong in the repository
 *.pem
 *.key
 signing/
