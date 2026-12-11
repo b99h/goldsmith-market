@@ -24,6 +24,16 @@ local defaults = {
   useMarket = 1,         -- 1: use the helper's prices and sales estimates when present
   marketShare = 0.25,    -- share of the AH's daily sales you expect to win
   dealDrop = 0.25,       -- a reagent this far under its usual price counts as a deal
+  -- Limits that hide the small stuff, in copper. 0 turns a limit off.
+  minProfit = 0,         -- hide crafts that profit less than this each
+  minPerHour = 0,        -- hide crafts that make less than this per hour
+  minMovePrice = 0,      -- ignore price moves on items that sell under this
+  minMoveAmount = 0,     -- ignore price moves smaller than this per item
+  -- Cooldowns
+  cdLoginList = 1,       -- 1: one chat line at login with what's ready
+  cdReadyAlert = 1,      -- 1: a chat line when a cooldown comes ready
+  cdShowShort = 0,       -- 1: show cooldowns under 12 hours on the Cooldowns tab
+  cdTrackStudy = 1,      -- 1: track the Dedicated Study perk
 }
 ns.defaults = defaults
 
@@ -90,10 +100,17 @@ function ns.InitDB()
   db.filters = db.filters or { search = "" }
   db.hidden = db.hidden or {}       -- [recipeID] = { name, output, profession, t }
   db.watchSuffixes = db.watchSuffixes or {}  -- suffixes you pin to the top yourself
+  db.cdShared = db.cdShared or {}       -- [lowercased recipe name] = true or false, learned from the game
+  db.cdAlerted = db.cdAlerted or {}     -- [cooldown row key] = ready time already announced
+  db.knownSpells = db.knownSpells or {} -- ["Dedicated Study"] = spell ID
   for k, v in pairs(defaults) do
     if db.settings[k] == nil then db.settings[k] = v end
   end
   ns.db = db
+  if (db.settingsVersion or 1) < 2 then
+    if ns.MigrateCooldowns then ns.MigrateCooldowns(db) end
+    db.settingsVersion = 2
+  end
 end
 
 -- Characters are keyed by GUID because Forever returns a blank realm name.
@@ -203,6 +220,10 @@ local function Check()
   local T2 = C_TradeSkillUI or {}
   print("  Craft buttons: " .. yes(type(T2.CraftRecipe) == "function"))
   print("  Open profession button: " .. yes(type(T2.OpenTradeSkill) == "function"))
+  print("  Item cooldowns: " .. yes((C_Container and type(C_Container.GetItemCooldown) == "function") or type(GetItemCooldown) == "function"))
+  print("  Spell cooldowns: " .. yes((C_Spell and type(C_Spell.GetSpellCooldown) == "function") or type(GetSpellCooldown) == "function"))
+  print("  Recipe cooldowns: " .. yes(type(T.GetRecipeCooldown) == "function"))
+  print("  Spellbook reader: " .. yes(type(GetNumSpellTabs) == "function" and type(GetSpellBookItemName) == "function"))
   print("  AH sale mail reader: " .. yes(type(GetInboxInvoiceInfo) == "function" and type(GetInboxHeaderInfo) == "function"))
   local db = ns.db or {}
   local sales = 0
@@ -214,6 +235,36 @@ local function Check()
   if ns.SuffixStatusText then print("  Suffix names: " .. ns.SuffixStatusText()) end
   local b = ns.db and ns.db.lastBlocked
   print("  Last blocked action: " .. (b and (b.func .. ", " .. ns.TimeAgo(b.t)) or "none"))
+end
+
+-- /gs set: the settings that aren't on the Settings tab.
+local HIDDEN_SETTINGS = { "effortBase", "effortPerReagent", "effortSwap", "effortPer20", "castDefault", "minScans", "staleRecipeDays", "maxEntries" }
+
+function ns.SetHidden(key, value)
+  local S = ns.db.settings
+  if not key then
+    ns.Print("settings not on the Settings tab. Change one with /gs set <name> <number>.")
+    for _, k in ipairs(HIDDEN_SETTINGS) do
+      print(string.format("    %s = %s (default %s)", k, tostring(S[k]), tostring(defaults[k])))
+    end
+    return
+  end
+  local found
+  for k in pairs(defaults) do
+    if k:lower() == key:lower() then found = k end
+  end
+  if not found then
+    ns.Print("no setting called " .. key .. ". Type /gs set to see them.")
+    return
+  end
+  local n = tonumber(value)
+  if not n or n < 0 then
+    ns.Print(found .. " is " .. tostring(S[found]) .. ". To change it, give a number of 0 or more.")
+    return
+  end
+  S[found] = n
+  ns.Print(found .. " is now " .. tostring(n))
+  if ns.RefreshWindow then ns.RefreshWindow() end
 end
 
 SLASH_GOLDSMITH1 = "/gs"
@@ -246,7 +297,16 @@ SlashCmdList.GOLDSMITH = function(msg)
   elseif msg == "hidden" then
     ns.ShowWindow("hidden")
   elseif msg == "settings" or msg == "options" then
-    ns.ShowSettings()
+    ns.ShowWindow("settings")
+  elseif msg == "cd" or msg == "cooldowns" then
+    ns.ShowWindow("cooldowns")
+  elseif msg == "cd list" then
+    ns.PrintCooldowns()
+  elseif msg == "cd reset" then
+    ns.db.cdShared = {}
+    ns.Print("forgot which transmutes share a cooldown. The next transmute and profession open will check again.")
+  elseif msg == "set" or msg:match("^set ") then
+    ns.SetHidden(msg:match("^set%s+(%S+)%s*(%S*)$"))
   elseif msg == "deals" then
     ns.ShowWindow("deals")
   elseif msg == "suffixes" then
@@ -255,7 +315,7 @@ SlashCmdList.GOLDSMITH = function(msg)
     ns.Print("helper market data: " .. ns.MarketStatusText())
     if ns.MarketData() then ns.PrintMarketChanges() end
   else
-    ns.Print("/gs opens the window, /gs plan shows all characters, /gs here shows this character, /gs recipes shows recipes to buy, /gs hidden shows what you've hidden, /gs craft opens the crafting assistant, /gs sales lists recent sales, /gs deals and /gs suffixes show the optional helper's market views, /gs market shows what changed, /gs scanrecipes searches the AH for recipes, /gs chars lists characters, /gs check tests the APIs, /gs record saves prices now, /gs sync rereads the open profession, /gs settings opens settings")
+    ns.Print("/gs opens the window, /gs plan shows all characters, /gs here shows this character, /gs recipes shows recipes to buy, /gs hidden shows what you've hidden, /gs craft opens the crafting assistant, /gs sales lists recent sales, /gs deals and /gs suffixes show the optional helper's market views, /gs market shows what changed, /gs scanrecipes searches the AH for recipes, /gs chars lists characters, /gs check tests the APIs, /gs record saves prices now, /gs sync rereads the open profession, /gs cd shows cooldowns, /gs cd list prints them, /gs settings opens settings")
   end
 end
 

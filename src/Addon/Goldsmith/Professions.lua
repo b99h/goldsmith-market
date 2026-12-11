@@ -103,6 +103,8 @@ function ns.SyncOpenProfession(verbose)
   end
   p.recipes = recipes
   p.lastSynced = time()
+  -- After a shared transmute, the game's timers show which ones really share it.
+  ns.LearnCooldownGroup(c, recipes)
   if info then
     p.skillLevel = info.skillLevel or p.skillLevel
     p.maxSkillLevel = info.maxSkillLevel or p.maxSkillLevel
@@ -159,6 +161,7 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
     if r and r.cdLen then
       local ready = time() + r.cdLen
       local group = ns.CooldownGroup(r)
+      if group then c.lastGroupCast = { recipeID = spellID, group = group, t = time() } end
       for _, p2 in pairs(c.professions) do
         for _, r2 in pairs(p2.recipes or {}) do
           if r2 == r or (group and r2.learned and ns.CooldownGroup(r2) == group) then
