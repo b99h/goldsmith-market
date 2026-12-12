@@ -2,7 +2,16 @@
 
 Goldsmith Helper releases. The Goldsmith addon version bundled with each release is in parentheses.
 
-## Unreleased (Goldsmith 0.9.7)
+## 1.0.13 (Goldsmith 0.9.8), 2026-12-11
+
+- Goldsmith 0.9.8: a new Cooldowns tab (`/gs cd`) lists every cooldown on every character, when it's ready, the best thing to make with it and what that pays. It covers the transmutes, Mooncloth, the Salt Shaker and Dedicated Study.
+- Goldsmith 0.9.8: shared transmutes show as one row per character, and Goldsmith learns from the game which transmutes really share a cooldown. Iron to Gold and Mithril to Truesilver now count as their own short cooldowns, and short cooldowns are hidden unless you turn them on.
+- Goldsmith 0.9.8: chat says once, with a sound, when a cooldown comes ready, and logging in lists what's ready or close. Both can be turned off.
+- Goldsmith 0.9.8: Settings is now a tab in the main window. Changes save as you make them, each option explains itself, and Reset to defaults asks first. Rarely used numbers moved to `/gs set`.
+- Goldsmith 0.9.8: new limits hide crafts under a minimum profit or gold per hour, and price changes or deals under a minimum price or move, so cheap items stop crowding the lists. All start off.
+- The addon now has offline tests in `tests/lua`, and the build runs them on every pull request.
+
+## 1.0.12 (Goldsmith 0.9.7), 2026-12-10
 
 - The Goldsmith addon's source now lives in `src/Addon/Goldsmith`, and every helper build zips and bundles it from there.
 - Goldsmith 0.9.7: sales tracking counts only auction house mail, so mail from other players titled like an auction can't change your sales numbers. Names from mail are cleaned before they're stored or printed, and names waiting for their item are capped at 200.

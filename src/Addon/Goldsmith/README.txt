@@ -1,4 +1,4 @@
-Goldsmith 0.9.7 (formerly Gold Planner)
+Goldsmith 0.9.8 (formerly Gold Planner)
 
 The addon folder is now called Goldsmith. If an old GoldPlanner folder is still in AddOns,
 delete it once chat has said "moved your Gold Planner history into Goldsmith".
@@ -57,15 +57,24 @@ Once an item has 3 days of tracking and 3 finished auctions, its real sales per 
 Under 40% sold over 5 or more auctions adds "slow seller". Turn the sales rate off in Settings.
 /gs sales lists your latest sales in chat.
 
-Cooldowns (new in 0.7.0)
-Crafts with a cooldown, like Mooncloth, transmutes and Refined Deeprock Salt, count as one craft
-per character per cooldown instead of your daily amount. The Notes column shows "cd ready" or
-"cd 1d 6h" until the next one is ready, and crafts nobody can make right now drop to the bottom
-and out of the plaques. Transmutes share one cooldown, so each character's transmute goes to the
-best paying one; the others say "cd shared".
-The cooldown length comes from the game when it says, otherwise from the timer after you craft
-one. Until then Mooncloth is assumed 4 days, transmutes 2 days and salt 3 days, and the tooltip
-says so. Open each profession once after updating so Goldsmith can read the timers.
+Cooldowns tab (new in 0.9.8)
+The Cooldowns tab (/gs cd) lists every cooldown on every character: when it's ready, the best
+thing to make with it, and what that pays. Ready ones come first, best paying on top, then the
+ones still waiting, soonest first. It covers the transmutes, Mooncloth, the Salt Shaker (once it's
+in your bags and you have 250 Leatherworking) and Dedicated Study. Shared transmutes show as one
+row per character, "Transmute (shared)". The timers come from the game; a length shows as
+"assumed" until the game has said, and Goldsmith learns which transmutes really share a cooldown
+the first time you open Alchemy after using one (/gs cd reset forgets that).
+Short cooldowns like Iron to Gold (1 hour) are their own timer and are hidden unless you turn on
+"Show short cooldowns". When a cooldown comes ready, chat says so once with a sound, and logging
+in prints what's ready or close. Both can be turned off in Settings. /gs cd list prints the list.
+Open each profession once after updating so Goldsmith can read the timers.
+
+Cooldowns in the Gold Plan (new in 0.7.0)
+Crafts with a cooldown count as one craft per character per cooldown instead of your daily
+amount. The Notes column shows "cd ready" or "cd 1d 6h" until the next one is ready, and crafts
+nobody can make right now drop to the bottom and out of the plaques. Shared transmutes go to the
+best paying one on each character; the others say "cd shared".
 
 Hiding (new in 0.7.0)
 Select a craft and press Hide (bottom right of the panel). It leaves the Gold Plan, Recipes to buy
@@ -94,9 +103,19 @@ The bar along the top works in every view:
   Trusted prices only   hides anything marked new, no price, flooded or old price
 Filters are remembered. The footer says "X of Y shown" while any are on.
 
-Settings (new in 0.5.0)
-Press the Settings tab or type /gs settings. Change a number and press Enter or Save.
-Defaults puts everything back. Clear filters resets the search bar.
+Settings (a tab since 0.9.8)
+Press the Settings tab or type /gs settings. Changes save as you make them: tick a box, or type a
+number and press Enter or click away. A number that doesn't fit flashes red and goes back.
+Hover any option to see what it does in the "About this option" box on the right. Reset to defaults asks first.
+Clear filters resets the search bar. A few rarely needed numbers (effort minutes, cast time,
+scans needed) are not on the tab; /gs set lists them and /gs set <name> <value> changes one.
+
+Hide the small stuff (new in 0.9.8)
+Settings can hide crafts that make less than a set profit, or less than a set gold per hour, from
+the Gold Plan and This character. Cooldown crafts are never hidden this way. Price changes and
+deals can skip items under a set price, or moves smaller than a set amount, so cheap items
+bouncing between 60c and 90c stop crowding out the ones that matter. All start at 0 (off).
+The footer says how many rows your limits are hiding.
 
 If the game ever blocks Goldsmith
 Chat prints "the game blocked <name>". Report that line at github.com/b99h/goldsmith-market/issues. /gs check also shows the last one.
@@ -133,6 +152,10 @@ Commands
 /gs hidden   open the Hidden tab
 /gs sales    your latest sales in chat
 /gs settings open settings
+/gs cd       open the Cooldowns tab
+/gs cd list  cooldowns in chat
+/gs cd reset forget which transmutes share a cooldown
+/gs set      list the hidden settings (/gs set <name> <value> changes one)
 
 Notes column
 new       fewer than 3 scans recorded for a reagent or the result, so the price may still swing

@@ -2,7 +2,7 @@
 ## Title: Goldsmith
 ## Notes: Remembers your characters' professions and recipes and ranks crafts by profit using Auctionator prices.
 ## Author: b99h
-## Version: 0.9.7
+## Version: 0.9.8
 ## SavedVariables: GoldsmithDB
 ## OptionalDeps: Auctionator, Goldsmith_Market
 

@@ -16,9 +16,11 @@ local function CountItem(itemID, withBank)
 end
 ns.CountItem = CountItem
 
--- Reagents used by any saved learned recipe.
+-- Reagents used by any saved learned recipe, plus items with a cooldown
+-- (like the Salt Shaker) so every character's count is known.
 local function ReagentItems()
   local items = {}
+  for _, itemID in ipairs(ns.CooldownItems and ns.CooldownItems() or {}) do items[itemID] = true end
   for _, c in pairs(ns.db.characters) do
     for _, p in pairs(c.professions or {}) do
       for _, r in pairs(p.recipes or {}) do

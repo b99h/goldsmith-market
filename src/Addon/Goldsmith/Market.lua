@@ -315,6 +315,8 @@ function ns.BuildDeals()
   local list = {}
   if not ns.MarketData() then return list end
   local drop = ns.db.settings.dealDrop or ns.defaults.dealDrop
+  local floor = ns.db.settings.minMovePrice or 0
+  local minSave = ns.db.settings.minMoveAmount or 0
   local usedBy = {}
   for _, c in pairs(ns.db.characters) do
     for _, p in pairs(c.professions or {}) do
@@ -338,7 +340,9 @@ function ns.BuildDeals()
     elseif m and m.med and m.auctions >= DEAL_MIN_LISTINGS then
       usual, early = m.med, true
     end
-    if usual and m.min and m.qty > 0 and m.min <= usual * (1 - drop) then
+    -- Cheap reagents and tiny savings stay out when Settings asks for that.
+    local small = usual and m.min and (usual < floor or usual - m.min < minSave)
+    if usual and m.min and m.qty > 0 and m.min <= usual * (1 - drop) and not small then
       local crafts = {}
       for name in pairs(recipes) do crafts[#crafts + 1] = name end
       table.sort(crafts)
@@ -603,13 +607,17 @@ function ns.MarketChanges(limit)
   if not M then return nil end
   local snap = ns.db.marketSnap
   local moves = {}
+  local floor = ns.db.settings.minMovePrice or 0
+  local minMove = ns.db.settings.minMoveAmount or 0
   if snap and snap.t ~= M.t then
     for itemID in pairs(ns.TrackedItems()) do
       local m = ns.Market(itemID)
       local before = snap.med and snap.med[itemID]
       if m and m.med and before and before > 0 then
         local change = m.med / before - 1
-        if math.abs(change) >= 0.2 then
+        -- The higher of the two prices decides, so a jump from 50s to 3g still shows.
+        local small = math.max(m.med, before) < floor or math.abs(m.med - before) < minMove
+        if math.abs(change) >= 0.2 and not small then
           moves[#moves + 1] = { itemID = itemID, change = change, now = m.med, before = before }
         end
       end

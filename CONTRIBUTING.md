@@ -34,6 +34,17 @@ $src = (Get-ChildItem src\Shared, src\Helper -Recurse -Filter *.cs).FullName
   -resource:Goldsmith.zip,Goldsmith.zip @src
 ```
 
+### Addon tests
+
+The addon has offline tests that load it into LuaJIT (Lua 5.1, like the game) with stand-ins for the game's functions:
+
+```
+pip install lupa
+python3 tests/lua/run.py
+```
+
+Every `tests/lua/test_*.lua` file runs. Test data uses made up character names only.
+
 ## Code layout
 
 - `src/Shared`: compiled into both programs. Keep it free of Windows-only APIs; the feed builder runs on Linux.

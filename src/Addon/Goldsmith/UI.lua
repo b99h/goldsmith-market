@@ -52,6 +52,16 @@ local VIEWS = {
       { key = "flags",  title = "Notes",  width = 70,  justify = "LEFT" },
     },
   },
+  cooldowns = {
+    title = "Profession cooldowns",
+    cols = {
+      { key = "char",   title = "Character",    width = 100, justify = "LEFT" },
+      { key = "label",  title = "Cooldown",     width = 160, justify = "LEFT" },
+      { key = "ready",  title = "Ready",        width = 86,  justify = "LEFT" },
+      { key = "best",   title = "Best use now", width = 150, justify = "LEFT" },
+      { key = "profit", title = "Profit",       width = 86,  justify = "RIGHT" },
+    },
+  },
   deals = {
     title = "Deals: reagents under their usual price",
     cols = {
@@ -84,8 +94,10 @@ local VIEWS = {
   },
 }
 
-local window, footer, scanButton, searchBox, charButton, profButton, trustCheck, lockedCheck
-local plaques, detail
+local window, footer, scanButton, searchBox, charButton, profButton, trustCheck, lockedCheck, readyCheck
+local plaques, detail, cdDetail
+local readyOnly = false   -- "Ready only" on the Cooldowns tab, not saved
+local cdTicker
 local tabs = {}
 local panes = {}
 local selected = {}
@@ -353,6 +365,31 @@ local function ShowHiddenTooltip(row)
   GameTooltip:Show()
 end
 
+local function ShowCooldownTooltip(row)
+  local e = row.entry
+  if not e then return end
+  GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+  GameTooltip:AddLine(e.char .. ", " .. e.label, 1, 0.82, 0)
+  if e.len then
+    GameTooltip:AddDoubleLine("Cooldown", ns.FormatCooldown(e.len) .. ", " .. ns.CooldownSourceText(e), 1, 1, 1, 1, 1, 1)
+  end
+  if e.ready == nil then
+    GameTooltip:AddLine("Open this profession on " .. e.char .. " so Goldsmith can read the timer.", 0.7, 0.7, 0.7, true)
+  elseif e.left == 0 then
+    GameTooltip:AddDoubleLine("Ready", "now", 1, 1, 1, 0.3, 1, 0.3)
+  else
+    GameTooltip:AddDoubleLine("Ready", "in " .. ns.FormatCooldown(e.left), 1, 1, 1, 1, 1, 1)
+  end
+  if e.members and #e.members > 1 then
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("These share one timer, best paying first", 1, 0.82, 0)
+    for _, m in ipairs(e.members) do
+      GameTooltip:AddDoubleLine(m.name or "?", m.profit and ns.FormatMoney(m.profit) or "no price", 0.4, 0.8, 1, 1, 1, 1)
+    end
+  end
+  GameTooltip:Show()
+end
+
 -- Drawing helpers ----------------------------------------------------------
 
 local BACKDROP = BackdropTemplateMixin and "BackdropTemplate" or nil
@@ -535,6 +572,15 @@ end
 
 function ns.PassesFilters(e, view)
   local f = ns.db.filters
+  if view == "cooldowns" then
+    if f.search and f.search ~= "" then
+      local q = f.search:lower()
+      if not ((e.char or ""):lower():find(q, 1, true) or (e.label or ""):lower():find(q, 1, true)) then return false end
+    end
+    if f.char and e.char ~= f.char then return false end
+    if readyOnly and not (e.ready and e.left == 0) then return false end
+    return true
+  end
   if f.search and f.search ~= "" then
     if not (e.name or ""):lower():find(f.search:lower(), 1, true) then return false end
   end
@@ -549,13 +595,29 @@ function ns.PassesFilters(e, view)
   return true
 end
 
-local function Filter(list, view)
-  local out = {}
-  for _, e in ipairs(list) do
-    if ns.PassesFilters(e, view) then out[#out + 1] = e end
-  end
-  return out, #list
+-- The "hide the small stuff" limits from Settings. Crafts with no known
+-- profit always pass, and so do cooldown crafts, which are free once per cooldown.
+function ns.PassesLimits(e, view)
+  if view ~= "plan" and view ~= "char" and view ~= "recipes" then return true end
+  if e.cooldown or (e.recipe and e.recipe.cdLen) then return true end
+  local S = ns.db.settings
+  local minProfit, minPerHour = S.minProfit or 0, S.minPerHour or 0
+  if minProfit > 0 and e.profit and e.profit < minProfit then return false end
+  if view ~= "recipes" and minPerHour > 0 and e.perMin and e.perMin * 60 < minPerHour then return false end
+  return true
 end
+
+-- Returns what to show, how many there were, and how many the limits took out.
+local function Filter(list, view)
+  local out, limited = {}, 0
+  for _, e in ipairs(list) do
+    if ns.PassesFilters(e, view) then
+      if ns.PassesLimits(e, view) then out[#out + 1] = e else limited = limited + 1 end
+    end
+  end
+  return out, #list, limited
+end
+ns.FilterList = Filter
 
 -- Plaques -------------------------------------------------------------------
 
@@ -624,6 +686,20 @@ local function CreatePlaques()
   plaques.scan = scan
 end
 
+-- Average price change of the plan's outputs against their week median.
+-- Cheap items swing by big percentages over a few copper, so items under the
+-- "ignore price moves" floor stay out of it.
+function ns.Momentum(plan)
+  local sum, n = 0, 0
+  local floor = ns.db.settings.minMovePrice or 0
+  for _, e in ipairs(plan) do
+    local change = ns.PriceChange(e.output)
+    local now = e.output and (ns.CurrentPrice(e.output) or ns.WorkingPrice(e.output))
+    if change and not (floor > 0 and now and now < floor) then sum = sum + change; n = n + 1 end
+  end
+  return sum, n
+end
+
 local function FillPlaques(plan)
   local best = plaques.best
   local top
@@ -648,11 +724,7 @@ local function FillPlaques(plan)
   local market = plaques.market
   local waiting = 0
   for i = 1, math.min(10, #plan) do waiting = waiting + plan[i].profit * (plan[i].waitUnits or plan[i].units) end
-  local sum, n = 0, 0
-  for _, e in ipairs(plan) do
-    local change = ns.PriceChange(e.output)
-    if change then sum = sum + change; n = n + 1 end
-  end
+  local sum, n = ns.Momentum(plan)
   market.big:SetText(ns.FormatMoney(waiting) .. " |cffbbbbbbprofit waiting|r")
   if n > 0 then
     market.sub:SetText(string.format("%s vs week median across %d craft%s", Percent(sum / n), n, n == 1 and "" or "s"))
@@ -1091,9 +1163,177 @@ local function FillDetail(e, view)
   if e.recipeID then detail.hide:Show() else detail.hide:Hide() end
 end
 
+-- Detail panel for the Cooldowns tab ------------------------------------------
+
+local CD_FACTS = { "Status", "Cooldown", "Shared with", "Not shared", "Best use", "Profit", "Last used", "Needs" }
+local SHARED_COLOR = "|cff66ccff" -- the same blue as shared rows in the table
+
+local function CreateCooldownDetail()
+  cdDetail = Panel(window)
+  cdDetail:SetPoint("TOPLEFT", PANEL_X, TABLE_TOP)
+  cdDetail:SetPoint("BOTTOMRIGHT", -18, BOTTOM)
+  cdDetail.heading = cdDetail:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  cdDetail.heading:SetPoint("TOPLEFT", 14, -12)
+  cdDetail.heading:SetWidth(PANEL_W - 28)
+  cdDetail.heading:SetJustifyH("LEFT")
+  cdDetail.heading:SetWordWrap(false)
+  cdDetail.labels, cdDetail.values = {}, {}
+  for i = 1, #CD_FACTS do
+    local l = cdDetail:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    l:SetTextColor(0.75, 0.68, 0.55)
+    l:SetJustifyH("LEFT")
+    local v = cdDetail:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    v:SetJustifyH("LEFT")
+    v:SetWordWrap(false)
+    v:SetWidth(PANEL_W - 118)
+    cdDetail.labels[i], cdDetail.values[i] = l, v
+  end
+  local note = Panel(cdDetail)
+  note:SetPoint("RIGHT", cdDetail, "RIGHT", -10, 0)
+  note:SetHeight(84)
+  note.heading = note:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  note.heading:SetPoint("TOPLEFT", 10, -8)
+  note.heading:SetText("MARKET NOTE")
+  note.text = note:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  note.text:SetPoint("TOPLEFT", 10, -24)
+  note.text:SetPoint("RIGHT", note, "RIGHT", -10, 0)
+  note.text:SetJustifyH("LEFT")
+  note.text:SetJustifyV("TOP")
+  note.text:SetSpacing(4)
+  cdDetail.note = note
+  cdDetail:Hide()
+end
+
+-- "Fri 8:14 PM" or "Dec 9, 8:14 PM", in the player's own time.
+local function When(t, withDate)
+  local text = date(withDate and "%b %d, %I:%M %p" or "%a %I:%M %p", t)
+  text = text:gsub(" 0(%d)", " %1")
+  return text
+end
+
+local function Hex(r, g, b)
+  return string.format("|cff%02x%02x%02x", math.floor(r * 255), math.floor(g * 255), math.floor(b * 255))
+end
+
+-- "Arcanite, Legionite, 8 essence transmutes"
+local function MemberNames(members)
+  local names, essences = {}, 0
+  for _, m in ipairs(members or {}) do
+    local n = (m.name or "?"):gsub("^Transmute: ", "")
+    if n:find(" to ") then essences = essences + 1 else names[#names + 1] = n end
+  end
+  if essences == 1 then
+    for _, m in ipairs(members) do
+      local n = (m.name or "?"):gsub("^Transmute: ", "")
+      if n:find(" to ") then names[#names + 1] = n end
+    end
+  elseif essences > 1 then
+    names[#names + 1] = essences .. " essence transmutes"
+  end
+  return table.concat(names, ", ")
+end
+
+-- Transmutes this character knows that keep their own timer.
+local function NotShared(e)
+  if e.group ~= "transmute" or not e.charTable then return nil end
+  local list = {}
+  for _, p in pairs(e.charTable.professions or {}) do
+    for _, r in pairs(p.recipes or {}) do
+      if r.learned and r.cdLen and r.name and r.name:lower():find("^transmute") and not ns.CooldownGroup(r) then
+        list[#list + 1] = r.name:gsub("^Transmute: ", "") .. " (" .. ns.FormatCooldown(r.cdLen) .. ")"
+      end
+    end
+  end
+  table.sort(list)
+  return #list > 0 and table.concat(list, ", ") or nil
+end
+
+local function LengthText(e)
+  if not e.len then return "?" end
+  local text = e.len >= 7200 and (math.floor(e.len / 3600 + 0.5) .. " hours") or ns.FormatCooldown(e.len)
+  local src = ns.CooldownSourceText(e)
+  return src ~= "" and (text .. " (" .. src .. ")") or text
+end
+
+local function FillCooldownDetail(e, rows)
+  local facts = {}
+  if not e then
+    cdDetail.heading:SetText("PROFESSION COOLDOWNS")
+    for i = 1, #CD_FACTS do cdDetail.labels[i]:Hide(); cdDetail.values[i]:Hide() end
+    cdDetail.note:SetPoint("TOPLEFT", 10, -36)
+    cdDetail.note.text:SetText("No cooldowns found yet. Open each profession once on each character, and Goldsmith reads the timers.")
+    cdDetail.note.text:SetTextColor(0.8, 0.8, 0.8)
+    return
+  end
+  cdDetail.heading:SetText((e.char .. "  ||  " .. (e.shortLabel or e.label)):upper())
+
+  if e.ready == nil then
+    facts[#facts + 1] = { "Status", "|cff999999Open the profession to read it|r" }
+  elseif e.left == 0 then
+    facts[#facts + 1] = { "Status", "|cff40ff40Ready now|r" }
+  else
+    facts[#facts + 1] = { "Status", "Ready in " .. ns.FormatCooldown(e.left) .. " (" .. When(e.ready) .. ")" }
+  end
+  facts[#facts + 1] = { "Cooldown", LengthText(e) }
+  if e.members and #e.members > 1 then
+    facts[#facts + 1] = { "Shared with", SHARED_COLOR .. MemberNames(e.members) .. "|r" }
+  end
+  local free = NotShared(e)
+  if free then facts[#facts + 1] = { "Not shared", free } end
+  local best = e.bestUse or {}
+  if best.name then facts[#facts + 1] = { "Best use", best.name } end
+  if best.profit then facts[#facts + 1] = { "Profit", MidMoney(best.profit) .. " each" } end
+  if e.lastUsed then facts[#facts + 1] = { "Last used", When(e.lastUsed, true) } end
+  if e.needs and #e.needs > 0 then facts[#facts + 1] = { "Needs", table.concat(e.needs, ", ") } end
+
+  local y = -34
+  for i = 1, #CD_FACTS do
+    local l, v = cdDetail.labels[i], cdDetail.values[i]
+    local f = facts[i]
+    if f then
+      l:ClearAllPoints(); v:ClearAllPoints()
+      l:SetPoint("TOPLEFT", 14, y)
+      v:SetPoint("TOPLEFT", 104, y)
+      l:SetText(f[1]); v:SetText(f[2])
+      l:Show(); v:Show()
+      y = y - 20
+    else
+      l:Hide(); v:Hide()
+    end
+  end
+  cdDetail.note:SetPoint("TOPLEFT", 10, y - 10)
+
+  local lines = {}
+  if best.itemID and ns.MarketNote then
+    local text, r, g, b = ns.MarketNote(best.itemID)
+    if text and text ~= "" then lines[#lines + 1] = Hex(r or 1, g or 1, b or 1) .. text .. "|r" end
+  end
+  local nextUse = e.otherUses and e.otherUses[1]
+  if nextUse then
+    local n = (nextUse.name or "?"):gsub("^Transmute: ", "")
+    lines[#lines + 1] = "Next best use: " .. n .. (nextUse.profit and (", " .. ns.FormatMoney(nextUse.profit)) or "") .. "."
+  end
+  -- The next other character whose same cooldown comes ready.
+  local suffix = e.key:sub(#e.guid + 1)
+  local soonest
+  for _, other in ipairs(rows or {}) do
+    if other.guid ~= e.guid and other.key:sub(#other.guid + 1) == suffix and other.ready and other.left > 0 then
+      if not soonest or other.left < soonest.left then soonest = other end
+    end
+  end
+  if soonest then
+    local what = soonest.group and (soonest.shortLabel or soonest.label):lower() or soonest.label
+    lines[#lines + 1] = string.format("%s's %s is ready in %s.", soonest.char, what, ns.FormatCooldown(soonest.left))
+  end
+  if #lines == 0 then lines[1] = "Nothing more to say about this one yet." end
+  cdDetail.note.text:SetText(table.concat(lines, "\n"))
+  cdDetail.note.text:SetTextColor(1, 1, 1)
+end
+
 -- Table rows ------------------------------------------------------------------
 
 function ns.EntryKey(e)
+  if e.key then return e.key end
   return tostring(e.recipeID or e.itemID or e.name) .. ":" .. tostring(e.crafter or e.char or "")
 end
 
@@ -1102,7 +1342,7 @@ local function RowClick(self, button)
   if not e then return end
   local view = self.pane.name
   if button == "RightButton" then
-    if view == "char" then return end
+    if view == "char" or view == "cooldowns" then return end
     if view == "deals" then ns.ShopForDeals() return end
     if view == "suffixes" then
       ns.ToggleWatchSuffix(e.suffix)
@@ -1124,7 +1364,7 @@ local function RowClick(self, button)
 end
 
 local TOOLTIPS = { plan = ShowPlanTooltip, recipes = ShowRecipeTooltip, char = ShowCharTooltip, hidden = ShowHiddenTooltip,
-  deals = ShowDealTooltip, suffixes = ShowSuffixTooltip }
+  deals = ShowDealTooltip, suffixes = ShowSuffixTooltip, cooldowns = ShowCooldownTooltip }
 
 local function CreateRow(pane, index)
   local row = CreateFrame("Frame", nil, pane.content)
@@ -1209,6 +1449,15 @@ end
 
 local function UpdateToolbar()
   local f = ns.db.filters
+  local settings, cooldowns = currentView == "settings", currentView == "cooldowns"
+  searchBox:SetShown(not settings)
+  charButton:SetShown(not settings)
+  profButton:SetShown(not settings and not cooldowns)
+  trustCheck:SetShown(not settings and not cooldowns)
+  trustCheck.label:SetShown(not settings and not cooldowns)
+  readyCheck:SetShown(cooldowns)
+  readyCheck.label:SetShown(cooldowns)
+  readyCheck:SetChecked(readyOnly)
   charButton:SetText("Who: " .. (f.char or "All"))
   profButton:SetText("Profession: " .. (f.prof or "All"))
   trustCheck:SetChecked(f.trusted and true or false)
@@ -1269,6 +1518,19 @@ local function CreateToolbar()
   local label = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   label:SetPoint("LEFT", trustCheck, "RIGHT", 2, 0)
   label:SetText("Trusted prices only")
+  trustCheck.label = label
+
+  -- Cooldowns tab only.
+  readyCheck = CreateFrame("CheckButton", nil, window, "UICheckButtonTemplate")
+  readyCheck:SetSize(24, 24)
+  readyCheck:SetPoint("LEFT", charButton, "RIGHT", 8, 0)
+  readyCheck:SetScript("OnClick", function(self)
+    readyOnly = self:GetChecked() and true or false
+    ns.RefreshWindow()
+  end)
+  readyCheck.label = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  readyCheck.label:SetPoint("LEFT", readyCheck, "RIGHT", 2, 0)
+  readyCheck.label:SetText("Ready only")
 
   window.viewTitle = window:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   window.viewTitle:SetPoint("TOPRIGHT", -22, TOOLBAR_Y - 4)
@@ -1283,7 +1545,7 @@ end
 -- back to plain buttons inside the frame if the tab template is missing.
 local TAB_DEFS = {
   { "plan", "Gold Plan" }, { "recipes", "Recipes to buy" }, { "char", "This character" },
-  { "deals", "Deals" }, { "suffixes", "Suffixes" }, { "hidden", "Hidden" }, { "settings", "Settings" },
+  { "cooldowns", "Cooldowns" }, { "deals", "Deals" }, { "suffixes", "Suffixes" }, { "hidden", "Hidden" }, { "settings", "Settings" },
 }
 
 local function CreateTabs()
@@ -1304,9 +1566,7 @@ local function CreateTabs()
     else
       b:SetPoint("LEFT", prev, "RIGHT", isTab and 2 or 4, 0)
     end
-    b:SetScript("OnClick", function()
-      if key == "settings" then ns.ShowSettings() else ns.ShowWindow(key) end
-    end)
+    b:SetScript("OnClick", function() ns.ShowWindow(key) end)
     tabs[key] = b
     prev = b
   end
@@ -1358,6 +1618,9 @@ local function CreateWindow()
   local close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", -5, -5)
   close:SetScript("OnClick", function() window:Hide() end) -- plain hide, no panel manager
+  window:SetScript("OnHide", function()
+    if cdTicker then cdTicker:Cancel(); cdTicker = nil end
+  end)
 
   local tableBg = Panel(window)
   window.tableBg = tableBg
@@ -1381,9 +1644,17 @@ local function CreateWindow()
   CreatePane("hidden")
   CreatePane("deals")
   CreatePane("suffixes")
+  CreatePane("cooldowns")
   CreateDetail()
+  CreateCooldownDetail()
   CreateToolbar()
   CreateTabs()
+  if ns.CreateSettingsView then
+    window.settingsView = ns.CreateSettingsView(window, {
+      Panel = Panel, top = TABLE_TOP, bottom = BOTTOM, toolbarY = TOOLBAR_Y, width = WIDTH, height = HEIGHT, gold = GOLD,
+    })
+    window.settingsView:Hide()
+  end
 
   scanButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
   scanButton:SetSize(90, 22)
@@ -1479,6 +1750,24 @@ local CELL_FILL = {
     row.cells.listed:SetText(e.listed)
     row.cells.watch:SetText(e.watched and "|cffffd100yes|r" or "")
   end,
+  cooldowns = function(row, e)
+    row.cells.char:SetText(e.char)
+    row.cells.label:SetText(e.label)
+    if e.group then row.cells.label:SetTextColor(0.4, 0.8, 1) else row.cells.label:SetTextColor(1, 1, 1) end
+    if e.ready == nil then
+      row.cells.ready:SetText("Open profession")
+      row.cells.ready:SetTextColor(0.6, 0.6, 0.6)
+    elseif e.left == 0 then
+      row.cells.ready:SetText("Ready")
+      row.cells.ready:SetTextColor(0.25, 1, 0.25)
+    else
+      row.cells.ready:SetText(ns.FormatCooldown(e.left))
+      row.cells.ready:SetTextColor(1, 1, 1)
+    end
+    local best = e.bestUse or {}
+    row.cells.best:SetText(e.ready ~= nil and (best.name or "") or "")
+    row.cells.profit:SetText(best.profit and ns.FormatMoney(best.profit) or "")
+  end,
   hidden = function(row, e)
     SetName(row.cells.name, e.name, e.output)
     row.icon:Set(e.output)
@@ -1487,9 +1776,10 @@ local CELL_FILL = {
   end,
 }
 
--- Fills a pane and returns shown count, total and the selected entry.
+-- Fills a pane and returns shown count, total, the selected entry and how
+-- many the limits in Settings took out.
 local function FillPane(pane, full)
-  local list, total = Filter(full, pane.name)
+  local list, total, limited = Filter(full, pane.name)
   local key = selected[pane.name]
   local chosen
   for _, e in ipairs(list) do
@@ -1509,7 +1799,7 @@ local function FillPane(pane, full)
   end
   for i = #list + 1, #pane.rows do pane.rows[i]:Hide() end
   pane.content:SetHeight(math.max(1, #list * ROW_HEIGHT))
-  return #list, total, chosen
+  return #list, total, chosen, limited
 end
 
 local function CountCharacters()
@@ -1518,11 +1808,57 @@ local function CountCharacters()
   return n
 end
 
+local function CooldownFooter(list, count)
+  local chars, ready = {}, 0
+  local nchars = 0
+  for _, e in ipairs(list) do
+    if not chars[e.char] then chars[e.char] = true; nchars = nchars + 1 end
+  end
+  local shown = Filter(list, "cooldowns")
+  for _, e in ipairs(shown) do
+    if e.ready and e.left == 0 then ready = ready + 1 end
+  end
+  local note = string.format("%d cooldown%s on %d character%s  ||  %d ready", count, count == 1 and "" or "s",
+    nchars, nchars == 1 and "" or "s", ready)
+  local nxt = ns.NextCooldown(shown)
+  if nxt then note = note .. string.format("  ||  next: %s, %s in %s", nxt.char, ns.CooldownShortName(nxt), ns.FormatCooldown(nxt.left)) end
+  if (ns.cooldownShortHidden or 0) > 0 then
+    note = note .. string.format("  ||  %d short one%s hidden", ns.cooldownShortHidden, ns.cooldownShortHidden == 1 and "" or "s")
+  end
+  return note
+end
+
+-- Keeps the Ready column counting down while the Cooldowns tab is open.
+local function UpdateCooldownTicker()
+  local want = window:IsShown() and currentView == "cooldowns"
+  if want and not cdTicker and C_Timer and type(C_Timer.NewTicker) == "function" then
+    cdTicker = C_Timer.NewTicker(30, function()
+      if window:IsShown() and currentView == "cooldowns" then
+        ns.RefreshWindow()
+      elseif cdTicker then
+        cdTicker:Cancel(); cdTicker = nil
+      end
+    end)
+  elseif not want and cdTicker then
+    cdTicker:Cancel(); cdTicker = nil
+  end
+end
+
+function ns.RefreshCooldownView()
+  if window and window:IsShown() and currentView == "cooldowns" then ns.RefreshWindow() end
+end
+
 function ns.RefreshWindow()
   if not window or not window:IsShown() then return end
+  local settings = currentView == "settings"
   for name, pane in pairs(panes) do SetPaneShown(pane, currentView == name) end
   for name, b in pairs(tabs) do SetTabSelected(b, name == currentView) end
-  window.viewTitle:SetText(VIEWS[currentView].title)
+  window.viewTitle:SetText(settings and "Settings" or VIEWS[currentView].title)
+  window.tableBg:SetShown(not settings)
+  detail:SetShown(not settings and currentView ~= "cooldowns")
+  cdDetail:SetShown(currentView == "cooldowns")
+  if window.settingsView then window.settingsView:SetShown(settings) end
+  UpdateCooldownTicker()
 
   footer:ClearAllPoints()
   if currentView == "recipes" then
@@ -1532,6 +1868,11 @@ function ns.RefreshWindow()
     if ns.ahOpen and not ns.recipeScan then scanButton:Enable() else scanButton:Disable() end
     footer:SetPoint("LEFT", lockedCheck.label, "RIGHT", 14, 0)
     footer:SetWidth(WIDTH - 470)
+  elseif settings and window.settingsView then
+    scanButton:Hide()
+    lockedCheck:Hide(); lockedCheck.label:Hide()
+    footer:SetPoint("LEFT", window.settingsView.clearButton, "RIGHT", 14, 0)
+    footer:SetWidth(WIDTH - 600)
   else
     scanButton:Hide()
     lockedCheck:Hide(); lockedCheck.label:Hide()
@@ -1541,11 +1882,26 @@ function ns.RefreshWindow()
 
   UpdateToolbar()
   local plan = ns.BuildPlan()
-  FillPlaques(plan)
+  -- The plaques match what the Gold Plan shows, so they skip what the limits hide.
+  local limitedPlan = {}
+  for _, e in ipairs(plan) do
+    if ns.PassesLimits(e, "plan") then limitedPlan[#limitedPlan + 1] = e end
+  end
+  FillPlaques(limitedPlan)
+
+  if settings then
+    if window.settingsView then
+      window.settingsView:Load()
+      footer:SetText(window.settingsView.footerText or "")
+    end
+    return
+  end
+
   local full
   if currentView == "plan" then full = plan
   elseif currentView == "recipes" then full = ns.BuildOpportunities()
   elseif currentView == "hidden" then full = ns.BuildHiddenList()
+  elseif currentView == "cooldowns" then full = ns.BuildCooldownList()
   elseif currentView == "deals" then
     full = ns.BuildDeals()
     window.dealsEarly = false
@@ -1563,7 +1919,13 @@ function ns.RefreshWindow()
       end)
     end
   else full = ns.BuildList() end
-  local count, total, chosen = FillPane(panes[currentView], full)
+  local count, total, chosen, limited = FillPane(panes[currentView], full)
+  if currentView == "cooldowns" then
+    FillCooldownDetail(chosen, full)
+    footer:SetText(count == 0 and total == 0 and "No cooldowns found yet. Open each profession once on each character."
+      or CooldownFooter(full, count))
+    return
+  end
   FillDetail(chosen, currentView)
 
   local linked = ns.HasAuctionator() and "Auctionator linked" or "|cffff6060Auctionator isn't loaded, so there are no prices|r"
@@ -1589,8 +1951,10 @@ function ns.RefreshWindow()
     note = "Press Scan at an auction house to list recipes for sale."
   elseif currentView == "recipes" then
     note = string.format("%d recipes, listed %s", count, ns.TimeAgo(ns.db.recipeListingsTime))
-  elseif count < total then
+  elseif count + limited < total then
     note = string.format("%d of %d shown, filters on", count, total)
+  elseif count == 0 and limited > 0 then
+    note = "Everything here is under your limits in Settings."
   elseif count == 0 and currentView == "plan" then
     note = "No profitable crafts yet. Open each profession on each character, then scan the AH."
   elseif count == 0 then
@@ -1601,6 +1965,9 @@ function ns.RefreshWindow()
     note = string.format("%d recipes  ||  %d day median  ||  %s", count, ns.db.settings.historyDays, linked)
   end
   if not ns.HasAuctionator() and not MARKET_VIEWS[currentView] then note = linked end
+  if (limited or 0) > 0 and (count > 0 or currentView == "recipes") then
+    note = note .. string.format("  ||  %d under your limits", limited)
+  end
   footer:SetText(note)
 end
 
