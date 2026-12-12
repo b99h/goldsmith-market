@@ -110,8 +110,14 @@ function ns.ReadCooldown(recipeID, r, old)
     end
   end
 
-  -- Keep a ready time from the last sync if it's still in the future.
-  if not r.cdReady and old and old.cdReady and old.cdReady > now then r.cdReady = old.cdReady end
+  -- Keep a ready time from the last sync if it's still in the future, unless the
+  -- game just said it's ready. A cast in the last 2 minutes is kept anyway, since
+  -- the game's timer can lag the cast by a moment.
+  if not r.cdReady and old and old.cdReady and old.cdReady > now then
+    local left = old.cdReady - now
+    local fresh = old.cdLen and left > old.cdLen - 120 and left <= old.cdLen + 60
+    if r.cdGameLeft == nil or fresh then r.cdReady = old.cdReady end
+  end
   if not r.cdCheckedAt and old then r.cdCheckedAt = old.cdCheckedAt end
 
   if not len then
@@ -192,7 +198,9 @@ function ns.MigrateCooldowns(db)
             r.cdLen, r.cdGroup = a.len, a.group
           end
         elseif r.cdGroup and not (CatalogRecipe(r.name) or {}).group then
+          -- A length read from the game, but the group cast gave it the long timer.
           r.cdGroup = nil
+          if r.cdReady and r.cdLen and r.cdReady - now > r.cdLen then r.cdReady = nil end
         end
       end
     end

@@ -332,6 +332,8 @@ Tests = {
         [ARCANITE] = { name = "Transmute: Arcanite", learned = true, cdLen = 2 * 86400, cdSource = "assumed",
           cdGroup = "transmute", cdReady = __now + 40 * HOUR },
         [MOONCLOTH] = { name = "Mooncloth", learned = true, cdLen = 4 * 86400, cdSource = "seen", cdReady = __now + 10 * HOUR },
+        [MITHRIL] = { name = "Transmute: Mithril to Truesilver", learned = true, cdLen = HOUR, cdSource = "game",
+          cdGroup = "transmute", cdReady = __now + 40 * HOUR },
       } } } } },
     }
     ns.InitDB()
@@ -341,6 +343,7 @@ Tests = {
     Check("arcanite timer kept", rs[ARCANITE].cdReady == __now + 40 * HOUR)
     Check("arcanite length fixed", rs[ARCANITE].cdLen == 47 * HOUR)
     Check("seen timer untouched", rs[MOONCLOTH].cdReady == __now + 10 * HOUR and rs[MOONCLOTH].cdLen == 4 * 86400)
+    Check("game length mithril freed", rs[MITHRIL].cdReady == nil and rs[MITHRIL].cdGroup == nil and rs[MITHRIL].cdLen == HOUR)
     Check("old keys kept", ns.db.settings.dailyCap == 7 and ns.db.settings.dealDrop == 0.4)
     Check("new keys filled", ns.db.settings.minProfit == 0 and ns.db.settings.cdLoginList == 1)
     Check("version marked", ns.db.settingsVersion == 2)
@@ -414,5 +417,26 @@ Tests = {
     ok, err = pcall(SlashCmdList.GOLDSMITH, "check")
     Check("/gs check runs", ok, err)
     Check("check shows item cooldowns", NewChat():find("Item cooldowns", 1, true))
+  end },
+
+  { "15 game ready wins, shared detail", function(ns)
+    __recipeCd = {}
+    OpenAlchemy(ns)
+    -- A stale long timer on a short transmute, and the game says it's ready.
+    Recipe(ns, IRON_GOLD).cdReady = __now + 40 * HOUR
+    OpenAlchemy(ns)
+    Check("game ready beats old timer", Recipe(ns, IRON_GOLD).cdReady == nil, Recipe(ns, IRON_GOLD).cdReady)
+    -- A cast a moment ago stays, even before the game's timer shows it.
+    local t = __now
+    Fire(ns, "UNIT_SPELLCAST_SUCCEEDED", "player", nil, ARCANITE)
+    OpenAlchemy(ns)
+    Check("fresh cast kept", Recipe(ns, ARCANITE).cdReady == t + 47 * HOUR, Recipe(ns, ARCANITE).cdReady)
+    -- The detail panel for a shared transmute row.
+    -- The tailor goes, so the shared transmute is the only row and gets selected.
+    ns.db.characters["Player-1-00000004"] = nil
+    local rows = ns.BuildCooldownList()
+    Check("only the shared row", #rows == 1 and rows[1].members and #rows[1].members > 1, #rows)
+    local ok, err = pcall(ns.ShowWindow, "cooldowns")
+    Check("cooldowns tab with a shared row", ok, err)
   end },
 }

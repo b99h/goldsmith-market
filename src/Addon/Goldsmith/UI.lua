@@ -1166,6 +1166,7 @@ end
 -- Detail panel for the Cooldowns tab ------------------------------------------
 
 local CD_FACTS = { "Status", "Cooldown", "Shared with", "Not shared", "Best use", "Profit", "Last used", "Needs" }
+local SHARED_COLOR = "|cff66ccff" -- the same blue as shared rows in the table
 
 local function CreateCooldownDetail()
   cdDetail = Panel(window)
